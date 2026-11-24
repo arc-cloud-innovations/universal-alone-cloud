@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="12dp"
+    android:orientation="horizontal">
+
+    <!-- Open Circle Bullet Icon -->
+    <ImageView
+        android:id="@+id/ivBulletPoint"
+        android:layout_width="14dp"
+        android:layout_height="14dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="12dp"
+        android:src="@drawable/ic_card_bullet_circle"
+        android:contentDescription="Bullet" />
+
+    <!-- Content Column -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <!-- Title and Body Combined text view (styled with bold title + regular body) -->
+        <TextView
+            android:id="@+id/tvPointContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#1F2937"
+            android:textSize="14sp"
+            android:lineSpacingExtra="3dp"
+            android:fontFamily="sans-serif" />
+
+        <!-- Source Pill Tag -->
+        <TextView
+            android:id="@+id/tvPointSource"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/alone_card_source_chip_bg"
+            android:paddingStart="9dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="2dp"
+            android:text="Source"
+            android:textColor="#6B7280"
+            android:textSize="10.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:visibility="gone" />
+
+    </LinearLayout>
+
+</LinearLayout>

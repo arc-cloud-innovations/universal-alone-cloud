@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "StoneResponsePlan",
+  "type": "object",
+  "properties": {
+    "mode": { "type": "string" },
+    "topic": { "type": ["string", "null"] },
+    "detail_level": { "type": "integer" },
+    "avoid_repetition": { "type": "boolean" },
+    "use_previous_context": { "type": "boolean" },
+    "requires_citations": { "type": "boolean" },
+    "sections": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "required": ["mode", "detail_level", "avoid_repetition", "use_previous_context"]
+}

@@ -1,0 +1,394 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootAssistantOverlay"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <!-- Screen Tap Dismiss Interceptor (Non-blocking by default) -->
+    <View
+        android:id="@+id/viewDismissBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
+    <!-- Full-Screen Interactive Pure Glass Liquid Touch Surface (Screen ripples dynamically like water) -->
+    <com.alone.ui.visualizer.AloneLiquidTouchSurfaceView
+        android:id="@+id/liquidTouchSurfaceView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        android:elevation="6dp" />
+
+    <!-- Liquid Wave Feature Particles Overlay (Subtle micro-particles anchored to controlling features) -->
+    <com.alone.ui.visualizer.LiquidFeatureParticlesOverlayView
+        android:id="@+id/liquidParticlesOverlayView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        android:elevation="10dp" />
+
+    <!-- Exit Close Button (Discreet translucent circular button) -->
+    <FrameLayout
+        android:id="@+id/btnExitOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="48dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/alone_close_round_btn_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:elevation="20dp"
+        android:contentDescription="Close Assistant">
+
+        <ImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_gravity="center"
+            android:src="@drawable/ic_gemini_close"
+            app:tint="#0A0F1D"
+            android:contentDescription="Close" />
+    </FrameLayout>
+
+    <!-- Full-Screen Glassmorphism Layout Container matching exact reference image -->
+    <LinearLayout
+        android:id="@+id/layoutGlassmorphismScreen"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="48dp"
+        android:paddingBottom="24dp"
+        android:elevation="14dp">
+
+        <!-- Top Header Title: "Glassmorphism" -->
+        <TextView
+            android:id="@+id/tvGlassTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="16dp"
+            android:text="Glassmorphism"
+            android:textColor="#0A0F1D"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.03" />
+
+        <!-- 1. Upper Main Glass Card (Takes upper majority of screen with frosted glass and glowing white rim) -->
+        <LinearLayout
+            android:id="@+id/cardResultFrame"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/alone_liquid_card_bg"
+            android:elevation="16dp"
+            android:orientation="vertical"
+            android:padding="20dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <!-- Card Header: Title + Close -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/ivCardAloneLogo"
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="10dp"
+                    android:src="@drawable/ic_alone_logo"
+                    android:contentDescription="ALONE Logo" />
+
+                <TextView
+                    android:id="@+id/tvCardBadge"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="ALONE LIQUID INTELLIGENCE"
+                    android:textColor="#0A0F1D"
+                    android:textSize="11sp"
+                    android:letterSpacing="0.08"
+                    android:fontFamily="sans-serif-medium" />
+
+                <ImageView
+                    android:id="@+id/btnCardClose"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:src="@drawable/ic_gemini_close"
+                    app:tint="#0A0F1D"
+                    android:padding="4dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:contentDescription="Close Result" />
+            </LinearLayout>
+
+            <!-- Scrollable Content in Upper Card Area -->
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/cardScrollView"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="10dp"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <!-- Person Profile Infobox Frame (If available) -->
+                    <LinearLayout
+                        android:id="@+id/layoutPersonProfile"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone"
+                        android:layout_marginBottom="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:padding="8dp"
+                            android:background="#33FFFFFF">
+
+                            <ImageView
+                                android:id="@+id/ivPersonPhoto"
+                                android:layout_width="64dp"
+                                android:layout_height="76dp"
+                                android:scaleType="centerCrop"
+                                android:background="#20000000"
+                                android:contentDescription="Person Photo" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:layout_marginStart="12dp"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/tvPersonFullName"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:textColor="#0A0F1D"
+                                    android:textSize="15.5sp"
+                                    android:textStyle="bold"
+                                    android:fontFamily="sans-serif-medium" />
+
+                                <TextView
+                                    android:id="@+id/tvPersonHeadline"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:textColor="#0284C7"
+                                    android:textSize="12sp"
+                                    android:layout_marginTop="2dp"
+                                    android:fontFamily="sans-serif" />
+
+                                <TextView
+                                    android:id="@+id/tvPersonPhotoCaption"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:textColor="#475569"
+                                    android:textSize="10.5sp"
+                                    android:layout_marginTop="2dp"
+                                    android:fontFamily="sans-serif-light" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/llPersonAttributes"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:background="#20FFFFFF"
+                            android:padding="6dp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvCardTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Assistant Ready"
+                        android:textColor="#0A0F1D"
+                        android:textSize="17.5sp"
+                        android:textStyle="bold"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <TextView
+                        android:id="@+id/tvCardSummary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Listening to your environment with glowing frosted liquid glassmorphism."
+                        android:textColor="#1E293B"
+                        android:textSize="13.5sp"
+                        android:lineSpacingExtra="3.5dp" />
+
+                    <TextView
+                        android:id="@+id/tvCardDetails"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textColor="#334155"
+                        android:textSize="12.5sp"
+                        android:lineSpacingExtra="3.5dp" />
+
+                    <!-- Modern Sources Section -->
+                    <LinearLayout
+                        android:id="@+id/containerCardSources"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:layout_marginTop="10dp"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/tvSourcesHeader"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="SOURCES"
+                            android:textColor="#0284C7"
+                            android:textSize="10.5sp"
+                            android:letterSpacing="0.08"
+                            android:textStyle="bold"
+                            android:fontFamily="sans-serif-medium"
+                            android:layout_marginBottom="4dp" />
+
+                        <HorizontalScrollView
+                            android:id="@+id/hsvSources"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:scrollbars="none"
+                            android:overScrollMode="never">
+
+                            <LinearLayout
+                                android:id="@+id/llSourcesPills"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+                    </LinearLayout>
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+
+            <!-- 2. Inner Nested Glass Box matching reference lower panel -->
+            <LinearLayout
+                android:id="@+id/layoutInnerNestedGlass"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="110dp"
+                android:background="@drawable/alone_nested_glass_card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvNestedGlassHeader"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="LIQUID INTELLIGENCE ACTIONS"
+                        android:textColor="#0A0F1D"
+                        android:textSize="11.5sp"
+                        android:letterSpacing="0.06"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <!-- Mini Visualizer & Speaker in nested panel -->
+                    <com.alone.ui.WaterBallWaveView
+                        android:id="@+id/cardMiniWaveView"
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:layout_marginEnd="8dp"
+                        android:clickable="true"
+                        android:focusable="true" />
+
+                    <FrameLayout
+                        android:id="@+id/btnCardSpeakResult"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:background="@drawable/alone_blue_circle_btn"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <ImageView
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_chat_volume"
+                            app:tint="#0A0F1D"
+                            android:contentDescription="Speak" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvCardSource"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Tap anywhere on the glass screen to ripple dynamic liquid waves."
+                    android:textColor="#1E293B"
+                    android:textSize="12.5sp"
+                    android:lineSpacingExtra="2dp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 3. Bottom Floating Glass Bar / Pill matching reference lower card -->
+        <FrameLayout
+            android:id="@+id/layoutBottomGlassBar"
+            android:layout_width="match_parent"
+            android:layout_height="86dp"
+            android:background="@drawable/alone_status_pill_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:elevation="18dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp">
+
+                <com.alone.ui.WaterBallWaveView
+                    android:id="@+id/waterBallWaveView"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="14dp" />
+
+                <TextView
+                    android:id="@+id/tvAssistantStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Listening... Speak now"
+                    android:textColor="#0A0F1D"
+                    android:textSize="15.5sp"
+                    android:fontFamily="sans-serif-medium" />
+            </LinearLayout>
+        </FrameLayout>
+
+    </LinearLayout>
+
+</FrameLayout>

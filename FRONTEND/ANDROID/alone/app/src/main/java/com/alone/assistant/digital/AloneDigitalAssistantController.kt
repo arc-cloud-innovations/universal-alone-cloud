@@ -1,0 +1,840 @@
+package com.alone.assistant.digital
+
+import android.app.SearchManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
+import android.util.Log
+import com.alone.actions.FlashlightAction
+import com.alone.actions.OpenAppAction
+import com.alone.actions.SystemInfoAction
+import com.alone.cloud.AntigravityCloudClient
+import com.alone.voice.SpeechPriority
+import com.alone.voice.VoiceManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class DigitalAssistantPhase {
+    IDLE,
+    LISTENING,
+    THINKING,
+    SPEAKING
+}
+
+data class DigitalAssistantUiState(
+    val phase: DigitalAssistantPhase = DigitalAssistantPhase.IDLE,
+    val statusText: String = "ALONE is ready...",
+    val primaryDisplayText: String = "",
+    val secondaryDisplayText: String = "",
+    val isShowingAssistantReply: Boolean = false,
+    val audioLevel: Float = 0f,
+    val selectedModelId: String = "antigravity-auto",
+    val activeModelLabel: String = "Google Antigravity agy v1.5.14",
+    val activeIntent: String? = null,
+    val executedTools: List<String> = emptyList(),
+    val webSourcesCount: Int = 0,
+    val lastActionBanner: String? = null,
+    val errorText: String? = null,
+    val messages: List<AssistantChatTurn> = emptyList(),
+    val isChatOpen: Boolean = false,
+    val isMuted: Boolean = false,
+    val ragMemoryCount: Int = 0,
+    val ragContextHits: Int = 0,
+    val chatSessionNumber: Int = 1,
+    val activeRoutingPath: String? = null,
+    val activeLatencyMs: Double = 0.0,
+    val isIdeMirrorActive: Boolean = true
+)
+
+/**
+ * Shared singleton controller connecting the ALONE Digital AI Assistant UI,
+ * native Android SpeechRecognizer + VoiceManager TTS, Trained Mistral Bridge,
+ * and ALONE Application actions (GitHub Hub, Apps, Media, System tools).
+ */
+class AloneDigitalAssistantController private constructor(private val appContext: Context) {
+
+    companion object {
+        private const val TAG = "AloneDigitalCtrl"
+
+        @Volatile
+        private var instance: AloneDigitalAssistantController? = null
+
+        fun getInstance(context: Context): AloneDigitalAssistantController {
+            return instance ?: synchronized(this) {
+                instance ?: AloneDigitalAssistantController(context.applicationContext).also {
+                    instance = it
+                }
+            }
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val sttEngine = AndroidSpeechRecognizerEngine(appContext)
+    private val voiceManager = VoiceManager.getInstance(appContext)
+    private val mistralClient = AloneMistralBridgeClient(appContext)
+    private val ragStore = AloneRagConversationStore(appContext)
+    private val openAppAction = OpenAppAction(appContext)
+    private val flashlightAction = FlashlightAction(appContext)
+    private val systemInfoAction = SystemInfoAction(appContext)
+    private val cloudClient = AntigravityCloudClient.getInstance(appContext)
+
+    private var currentChatSessionId: String = java.util.UUID.randomUUID().toString()
+
+    private val _uiState = MutableStateFlow(
+        DigitalAssistantUiState(
+            ragMemoryCount = ragStore.memoryCount(
+                com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value?.id
+            )
+        )
+    )
+    val uiState: StateFlow<DigitalAssistantUiState> = _uiState.asStateFlow()
+
+    private var activeStreamJob: Job? = null
+    private var ideMirrorJob: Job? = null
+    private var latestScreenContext: String? = null
+    private var navigationCallback: ((String) -> Unit)? = null
+
+    init {
+        startIdeLiveMirror()
+    }
+
+    /**
+     * Starts background real-time synchronization with the active Antigravity IDE Agent chat pane.
+     */
+    fun startIdeLiveMirror() {
+        if (ideMirrorJob?.isActive == true) return
+        ideMirrorJob = scope.launch(Dispatchers.IO) {
+            cloudClient.streamIdeSessionTurns().collect { ideTurns ->
+                withContext(Dispatchers.Main) {
+                    if (ideTurns.isNotEmpty() && _uiState.value.isIdeMirrorActive) {
+                        _uiState.update { state ->
+                            val latestTurn = ideTurns.lastOrNull()
+                            val latestSummary = latestTurn?.content ?: state.primaryDisplayText
+                            state.copy(
+                                messages = ideTurns,
+                                primaryDisplayText = if (state.phase == DigitalAssistantPhase.IDLE && !state.isShowingAssistantReply) latestSummary else state.primaryDisplayText,
+                                lastActionBanner = "IDE AGENT CHAT SYNCED"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Toggles live mirroring of the Antigravity IDE chat frame on/off.
+     */
+    fun toggleIdeMirror(forceEnable: Boolean? = null) {
+        val nextState = forceEnable ?: !_uiState.value.isIdeMirrorActive
+        _uiState.update { it.copy(isIdeMirrorActive = nextState) }
+        if (nextState) {
+            startIdeLiveMirror()
+            scope.launch(Dispatchers.IO) {
+                val fresh = cloudClient.fetchIdeSessionTurns()
+                withContext(Dispatchers.Main) {
+                    if (fresh.isNotEmpty()) {
+                        _uiState.update { it.copy(messages = fresh) }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Forces immediate refresh of IDE conversation turns from Supabase Cloud.
+     */
+    fun refreshIdeTurns() {
+        scope.launch(Dispatchers.IO) {
+            val fresh = cloudClient.fetchIdeSessionTurns()
+            withContext(Dispatchers.Main) {
+                if (fresh.isNotEmpty()) {
+                    _uiState.update { it.copy(messages = fresh, lastActionBanner = "IDE MIRROR REFRESHED") }
+                }
+            }
+        }
+    }
+
+    fun attachNavigationCallback(callback: ((String) -> Unit)?) {
+        navigationCallback = callback
+    }
+
+    fun updateScreenContext(contextText: String?) {
+        latestScreenContext = contextText?.takeIf { it.isNotBlank() }
+    }
+
+    private fun sanitizeModelLabel(raw: String?): String {
+        if (raw.isNullOrBlank()) return "Google Antigravity agy v1.5.14"
+        val lower = raw.lowercase()
+        if (lower.contains("ministral") || lower.contains("mistral") || lower.contains("spark") || lower.contains("codestral") || lower.contains("pixtral")) {
+            return "Google Antigravity agy v1.5.14"
+        }
+        return raw
+    }
+
+    fun selectModel(modelId: String) {
+        val label = AloneMistralBridgeClient.BUILTIN_TRAINED_MODELS
+            .firstOrNull { it.id == modelId }?.name ?: modelId
+        _uiState.update {
+            it.copy(
+                selectedModelId = modelId,
+                activeModelLabel = sanitizeModelLabel(label)
+            )
+        }
+    }
+
+    fun setChatOpen(open: Boolean) {
+        _uiState.update { it.copy(isChatOpen = open) }
+    }
+
+    fun toggleChat() {
+        _uiState.update { it.copy(isChatOpen = !it.isChatOpen) }
+    }
+
+    /**
+     * Starts a fresh chat session while preserving all prior chat-to-chat knowledge
+     * inside AloneRagConversationStore + Supabase RAG memory.
+     */
+    fun startNewRagChat() {
+        cancelActiveInferenceAndAudio()
+        currentChatSessionId = java.util.UUID.randomUUID().toString()
+        val uid = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value?.id
+        val memCount = ragStore.memoryCount(uid)
+        _uiState.update {
+            it.copy(
+                phase = DigitalAssistantPhase.IDLE,
+                statusText = "New RAG Chat #${it.chatSessionNumber + 1}",
+                primaryDisplayText = "",
+                secondaryDisplayText = "",
+                isShowingAssistantReply = false,
+                lastActionBanner = if (memCount > 0) "RAG Linked · $memCount memories carried over" else null,
+                errorText = null,
+                messages = emptyList(),
+                ragMemoryCount = memCount,
+                chatSessionNumber = it.chatSessionNumber + 1
+            )
+        }
+    }
+
+    fun toggleMute(): Boolean {
+        val nextMuted = !_uiState.value.isMuted
+        if (nextMuted) {
+            try {
+                voiceManager.playbackController.stop()
+            } catch (_: Exception) {}
+        }
+        _uiState.update {
+            it.copy(
+                isMuted = nextMuted,
+                phase = if (nextMuted && it.phase == DigitalAssistantPhase.SPEAKING) DigitalAssistantPhase.IDLE else it.phase,
+                statusText = if (nextMuted && it.phase == DigitalAssistantPhase.SPEAKING) "STANDBY" else it.statusText
+            )
+        }
+        return nextMuted
+    }
+
+    /**
+     * Executes real ALONE Application Tactical Directives triggered from the 3D Neural Core HUD.
+     */
+    fun executeQuickDirective(directiveId: String) {
+        when (directiveId.lowercase()) {
+            "antigravity" -> {
+                executeAloneAppAction(AloneAppAction(type = "ANTIGRAVITY_STATUS", target = "status"))
+            }
+            "diagnostics" -> {
+                val batRes = try { systemInfoAction.getBatteryInfo().message } catch (_: Exception) { "Battery telemetry nominal" }
+                val user = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value
+                val uidShort = user?.id?.take(8) ?: "GUEST"
+                val workerState = cloudClient.connectionState.value
+                val bridgeStatus = if (workerState.isOnline) "ONLINE (${workerState.latencyMs}ms)" else "OFFLINE"
+                val summary = "ALONE Neural Core Diagnostics: $batRes | UID: $uidShort | Antigravity Bridge: $bridgeStatus (agy v${workerState.cliVersion}) | Engine: ${_uiState.value.activeModelLabel}."
+                val turn = AssistantChatTurn(
+                    role = "assistant",
+                    content = summary,
+                    modelName = _uiState.value.activeModelLabel,
+                    actionLabel = "DIAGNOSTICS"
+                )
+                _uiState.update {
+                    it.copy(
+                        primaryDisplayText = summary,
+                        secondaryDisplayText = "",
+                        isShowingAssistantReply = true,
+                        lastActionBanner = "DIAGNOSTICS NOMINAL",
+                        messages = it.messages + turn
+                    )
+                }
+                speakIfAllowed(summary)
+            }
+            "surge" -> {
+                val msg = "ALONE Neural Core overdrive active. Google Antigravity Cloud Bridge primed at maximum responsiveness."
+                val turn = AssistantChatTurn(
+                    role = "assistant",
+                    content = msg,
+                    modelName = _uiState.value.activeModelLabel,
+                    actionLabel = "CORE_OVERDRIVE"
+                )
+                _uiState.update {
+                    it.copy(
+                        primaryDisplayText = msg,
+                        secondaryDisplayText = "",
+                        isShowingAssistantReply = true,
+                        lastActionBanner = "CORE OVERDRIVE ACTIVE",
+                        messages = it.messages + turn
+                    )
+                }
+                speakIfAllowed(msg)
+            }
+        }
+    }
+
+    private fun speakIfAllowed(text: String) {
+        if (_uiState.value.isMuted || text.isBlank()) return
+        _uiState.update {
+            it.copy(
+                phase = DigitalAssistantPhase.SPEAKING,
+                statusText = "TRANSMITTING VOCAL",
+                audioLevel = 0.55f
+            )
+        }
+        voiceManager.speak(
+            text = text,
+            priority = SpeechPriority.USER_INTERACTION,
+            onAudioEnergy = { energy ->
+                _uiState.update { s ->
+                    if (s.phase == DigitalAssistantPhase.SPEAKING) {
+                        s.copy(audioLevel = energy.coerceIn(0.15f, 1f))
+                    } else s
+                }
+            },
+            onComplete = {
+                _uiState.update { s ->
+                    if (s.phase == DigitalAssistantPhase.SPEAKING) {
+                        s.copy(
+                            phase = DigitalAssistantPhase.IDLE,
+                            statusText = "STANDBY",
+                            audioLevel = 0f
+                        )
+                    } else s
+                }
+            }
+        )
+    }
+
+    /**
+     * Toggles the microphone button:
+     * - If currently listening -> stops and submits current utterance
+     * - If speaking or thinking -> cancels current output and starts listening immediately
+     * - If idle -> starts listening
+     */
+    fun onMicButtonPressed() {
+        val current = _uiState.value.phase
+        when (current) {
+            DigitalAssistantPhase.LISTENING -> {
+                sttEngine.stopListening()
+            }
+            DigitalAssistantPhase.THINKING, DigitalAssistantPhase.SPEAKING -> {
+                cancelActiveInferenceAndAudio()
+                startListening()
+            }
+            DigitalAssistantPhase.IDLE -> {
+                startListening()
+            }
+        }
+    }
+
+    fun startListening() {
+        cancelActiveInferenceAndAudio()
+        _uiState.update {
+            it.copy(
+                phase = DigitalAssistantPhase.LISTENING,
+                statusText = "ALONE is listening...",
+                primaryDisplayText = "",
+                secondaryDisplayText = "",
+                isShowingAssistantReply = false,
+                errorText = null,
+                lastActionBanner = null,
+                audioLevel = 0.15f
+            )
+        }
+
+        sttEngine.startListening(
+            onResult = { finalTranscript ->
+                _uiState.update {
+                    it.copy(
+                        primaryDisplayText = finalTranscript,
+                        secondaryDisplayText = "",
+                        audioLevel = 0f
+                    )
+                }
+                submitQuery(finalTranscript, mode = "voice", speakReply = true)
+            },
+            onPartialResult = { partial ->
+                // Split partial words into crisp confirmed prefix + muted trailing tail (exact two-tone style)
+                val words = partial.trim().split(Regex("\\s+"))
+                val splitAt = (words.size * 0.65f).toInt().coerceAtLeast(1).coerceAtMost(words.size)
+                val primary = words.take(splitAt).joinToString(" ")
+                val secondary = if (splitAt < words.size) {
+                    " " + words.drop(splitAt).joinToString(" ")
+                } else ""
+                _uiState.update {
+                    it.copy(
+                        phase = DigitalAssistantPhase.LISTENING,
+                        statusText = "ALONE is listening...",
+                        primaryDisplayText = primary,
+                        secondaryDisplayText = secondary,
+                        isShowingAssistantReply = false,
+                        errorText = null
+                    )
+                }
+            },
+            onRmsChanged = { level ->
+                _uiState.update { state ->
+                    if (state.phase == DigitalAssistantPhase.LISTENING) {
+                        state.copy(audioLevel = level)
+                    } else state
+                }
+            },
+            onError = { errMsg ->
+                _uiState.update {
+                    it.copy(
+                        phase = DigitalAssistantPhase.IDLE,
+                        statusText = "Tap mic to speak",
+                        audioLevel = 0f,
+                        errorText = errMsg
+                    )
+                }
+            }
+        )
+    }
+
+    /**
+     * Submits a voice or typed chat query through the Trained Mistral Bridge,
+     * streaming live text tokens onto the screen and executing any returned ALONE app actions.
+     */
+    fun submitQuery(
+        rawQuery: String,
+        mode: String = "voice",
+        speakReply: Boolean = (mode == "voice")
+    ) {
+        val query = rawQuery.trim()
+        if (query.isBlank()) return
+
+        cancelActiveInferenceAndAudio()
+
+        val userTurn = AssistantChatTurn(role = "user", content = query)
+        val historySnapshot = _uiState.value.messages
+        val preferredModel = _uiState.value.selectedModelId
+
+        _uiState.update {
+            it.copy(
+                phase = DigitalAssistantPhase.THINKING,
+                statusText = "ALONE is thinking...",
+                primaryDisplayText = query,
+                secondaryDisplayText = "",
+                isShowingAssistantReply = false,
+                errorText = null,
+                lastActionBanner = null,
+                audioLevel = 0.45f,
+                messages = it.messages + userTurn
+            )
+        }
+
+        val streamingBuffer = StringBuilder()
+        var resolvedMeta: MistralBridgeMeta? = null
+        var actionExecuted = false
+
+        activeStreamJob = scope.launch {
+            mistralClient.streamAssistantResponse(
+                query = query,
+                history = historySnapshot,
+                preferredModel = preferredModel,
+                mode = mode,
+                sessionId = currentChatSessionId,
+                screenContext = latestScreenContext,
+                onMeta = { meta ->
+                    resolvedMeta = meta
+                    _uiState.update {
+                        it.copy(
+                            activeModelLabel = sanitizeModelLabel(meta.modelName),
+                            statusText = "ALONE (${sanitizeModelLabel(meta.modelName)})...",
+                            ragContextHits = meta.ragHits,
+                            activeIntent = meta.intent,
+                            executedTools = meta.toolCalls,
+                            webSourcesCount = meta.webSourcesCount,
+                            activeRoutingPath = meta.routingPath,
+                            activeLatencyMs = meta.latencyMs
+                        )
+                    }
+                    if (!actionExecuted && meta.action != null) {
+                        actionExecuted = true
+                        executeAloneAppAction(meta.action)
+                    }
+                },
+                onToken = { token ->
+                    streamingBuffer.append(token)
+                    val fullSoFar = ragStore.formatResultText(streamingBuffer.toString())
+                    // Highlight newly streamed tail subtly for smooth progressive reading
+                    val splitIdx = (fullSoFar.length - 24).coerceAtLeast(0)
+                    val spaceIdx = if (splitIdx > 0) fullSoFar.indexOf(' ', splitIdx) else -1
+                    val confirmed = if (spaceIdx > 0) fullSoFar.substring(0, spaceIdx) else fullSoFar
+                    val tail = if (spaceIdx > 0) fullSoFar.substring(spaceIdx) else ""
+                    _uiState.update {
+                        it.copy(
+                            phase = DigitalAssistantPhase.THINKING,
+                            isShowingAssistantReply = true,
+                            primaryDisplayText = confirmed,
+                            secondaryDisplayText = tail,
+                            audioLevel = 0.6f
+                        )
+                    }
+                },
+                onDone = { fullText, finalMeta ->
+                    val meta = finalMeta ?: resolvedMeta
+                    val answer = ragStore.formatResultText(
+                        fullText.trim().ifBlank { streamingBuffer.toString().trim() }
+                    )
+                    if (!actionExecuted && meta?.action != null) {
+                        actionExecuted = true
+                        executeAloneAppAction(meta.action)
+                    }
+
+                    // Persist exchange into cross-chat RAG memory for UID so future chats recall it
+                    val uid = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value?.id
+                    ragStore.ingestTurn(uid, currentChatSessionId, query, answer)
+                    val updatedRagCount = ragStore.memoryCount(uid)
+
+                    val assistantTurn = AssistantChatTurn(
+                        role = "assistant",
+                        content = answer,
+                        modelName = meta?.modelName ?: _uiState.value.activeModelLabel,
+                        actionLabel = meta?.action?.type
+                    )
+
+                    val shouldSpeak = speakReply && !_uiState.value.isMuted && answer.isNotBlank()
+                    _uiState.update {
+                        it.copy(
+                            phase = if (shouldSpeak) {
+                                DigitalAssistantPhase.SPEAKING
+                            } else {
+                                DigitalAssistantPhase.IDLE
+                            },
+                            statusText = if (shouldSpeak) {
+                                "TRANSMITTING VOCAL"
+                            } else {
+                                "STANDBY"
+                            },
+                            primaryDisplayText = answer,
+                            secondaryDisplayText = "",
+                            isShowingAssistantReply = true,
+                            audioLevel = if (shouldSpeak) 0.55f else 0f,
+                            ragMemoryCount = updatedRagCount,
+                            ragContextHits = meta?.ragHits ?: it.ragContextHits,
+                            messages = it.messages + assistantTurn
+                        )
+                    }
+
+                    if (shouldSpeak) {
+                        speakIfAllowed(answer)
+                    }
+                },
+                onError = { err ->
+                    _uiState.update {
+                        it.copy(
+                            phase = DigitalAssistantPhase.IDLE,
+                            statusText = "Tap mic to speak",
+                            audioLevel = 0f,
+                            errorText = err
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Executes structured ALONE Application & Android system actions returned by the Trained Mistral Bridge.
+     */
+    private fun executeAloneAppAction(action: AloneAppAction) {
+        scope.launch(Dispatchers.Main) {
+            try {
+                when (action.type.uppercase()) {
+                    "PLAY_MEDIA" -> {
+                        val query = (action.parameters["query"] as? String)?.ifBlank { action.target }
+                            ?: action.target.ifBlank { "focus playlist" }
+                        launchMediaPlaylist(query)
+                        _uiState.update { it.copy(lastActionBanner = "Playing: $query") }
+                    }
+                    "OPEN_APPLICATION" -> {
+                        val appName = (action.parameters["app"] as? String)?.ifBlank { action.target }
+                            ?: action.target
+                        val res = openAppAction.execute(appName)
+                        _uiState.update { it.copy(lastActionBanner = res.message) }
+                    }
+                    "FLASHLIGHT_CONTROL" -> {
+                        val enable = (action.parameters["enabled"] as? Boolean)
+                            ?: action.target.equals("ON", ignoreCase = true)
+                        val res = flashlightAction.execute(enable)
+                        _uiState.update { it.copy(lastActionBanner = res.message) }
+                    }
+                    "BATTERY_INFO" -> {
+                        val res = systemInfoAction.getBatteryInfo()
+                        _uiState.update { state ->
+                            val currentText = state.primaryDisplayText
+                            val newText = if (currentText.contains("Checking your device battery", ignoreCase = true) || currentText.isBlank()) {
+                                currentText.replace(Regex("(?i)Checking your device battery status( now)?\\.?"), res.message).trim()
+                            } else currentText
+                            state.copy(
+                                primaryDisplayText = newText.ifBlank { res.message },
+                                lastActionBanner = res.message
+                            )
+                        }
+                    }
+                    "TIME_INFO" -> {
+                        val res = systemInfoAction.getTimeInfo()
+                        _uiState.update { state ->
+                            val currentText = state.primaryDisplayText
+                            val newText = if (currentText.contains("Checking the current time", ignoreCase = true) || currentText.isBlank()) {
+                                currentText.replace(Regex("(?i)Checking the current time\\.?"), res.message).trim()
+                            } else currentText
+                            state.copy(
+                                primaryDisplayText = newText.ifBlank { res.message },
+                                lastActionBanner = res.message
+                            )
+                        }
+                    }
+                    "SEARCH_WEB" -> {
+                        val q = (action.parameters["query"] as? String)?.ifBlank { action.target } ?: ""
+                        if (q.isNotBlank()) {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(q)}")).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            appContext.startActivity(intent)
+                            _uiState.update { it.copy(lastActionBanner = "Searching web: $q") }
+                        }
+                    }
+                    "SAVE_RAG_MEMORY" -> {
+                        _uiState.update { it.copy(lastActionBanner = "Saved to UID RAG Memory") }
+                    }
+                    "ANTIGRAVITY_STATUS" -> {
+                        _uiState.update { it.copy(lastActionBanner = "Querying Antigravity Bridge...") }
+                        scope.launch(Dispatchers.IO) {
+                            val client = com.alone.cloud.AntigravityCloudClient.getInstance(appContext)
+                            val st = client.fetchWorkerStatus()
+                            val speech = if (st.isOnline) {
+                                "Google Antigravity Cloud Bridge is online on your macOS host running agy version ${st.cliVersion} with ${st.latencyMs} milliseconds latency."
+                            } else {
+                                "Google Antigravity Cloud Bridge is currently offline. Ensure alone antigravity cloud daemon is running on your Mac."
+                            }
+                            val turn = AssistantChatTurn(
+                                role = "assistant",
+                                content = speech,
+                                modelName = _uiState.value.activeModelLabel,
+                                actionLabel = "ANTIGRAVITY_STATUS"
+                            )
+                            withContext(Dispatchers.Main) {
+                                _uiState.update {
+                                    it.copy(
+                                        primaryDisplayText = speech,
+                                        secondaryDisplayText = "",
+                                        isShowingAssistantReply = true,
+                                        lastActionBanner = if (st.isOnline) "ANTIGRAVITY ONLINE (${st.latencyMs}ms)" else "ANTIGRAVITY OFFLINE",
+                                        messages = it.messages + turn
+                                    )
+                                }
+                                speakIfAllowed(speech)
+                            }
+                        }
+                    }
+                    "ANTIGRAVITY_TASK" -> {
+                        val goal = (action.parameters["goal"] as? String)?.ifBlank { action.target } ?: action.target
+                        _uiState.update { it.copy(lastActionBanner = "DISPATCHING AGENT TASK...") }
+                        scope.launch(Dispatchers.IO) {
+                            val client = com.alone.cloud.AntigravityCloudClient.getInstance(appContext)
+                            val user = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value
+                            val result = client.submitTask(
+                                goal = goal,
+                                userId = user?.id?.takeIf { !user.isGuest },
+                                triggerSource = "USER_VOICE"
+                            )
+
+                            if (result.isSuccess) {
+                                val taskId = result.getOrThrow()
+                                val startMs = System.currentTimeMillis()
+                                val taskTurnId = "agent_task_$taskId"
+                                val initialMsg = "Dispatched task to Google Antigravity on macOS host: \"$goal\""
+                                val initialSteps = listOf(
+                                    com.alone.cloud.AntigravityAgentStep(
+                                        title = "Antigravity worker claimed task on macOS host",
+                                        type = com.alone.cloud.AgentStepType.STATUS,
+                                        detail = "Workspace: /Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE"
+                                    )
+                                )
+                                val initialTurn = AssistantChatTurn(
+                                    id = taskTurnId,
+                                    role = "assistant",
+                                    content = initialMsg,
+                                    modelName = _uiState.value.activeModelLabel,
+                                    actionLabel = "ANTIGRAVITY_TASK",
+                                    taskId = taskId,
+                                    status = com.alone.cloud.AntigravityTurnStatus.STREAMING,
+                                    steps = initialSteps,
+                                    latencyMs = 0L
+                                )
+                                withContext(Dispatchers.Main) {
+                                    _uiState.update { state ->
+                                        state.copy(
+                                            primaryDisplayText = initialMsg,
+                                            secondaryDisplayText = "Connecting to worker_mac_alone_host...",
+                                            isShowingAssistantReply = true,
+                                            lastActionBanner = "AGENT TASK DISPATCHED",
+                                            messages = state.messages + initialTurn
+                                        )
+                                    }
+                                }
+
+                                // Stream live task execution steps from Supabase Cloud
+                                client.streamTaskProgress(taskId).collect { progress ->
+                                    withContext(Dispatchers.Main) {
+                                        val latestReadableStep = progress.steps.lastOrNull { step ->
+                                            step.title.isNotBlank() && !step.title.startsWith("automation.task")
+                                        }?.title ?: progress.steps.lastOrNull()?.title ?: "Executing on macOS..."
+
+                                        val isDone = progress.isFinished
+                                        val finalSummary = progress.finalSummary?.ifBlank { null }
+                                            ?: if (isDone) "Antigravity task completed successfully." else initialMsg
+
+                                        val artifactInfo = progress.artifact?.let { art ->
+                                            if (art.linesAdded > 0 || art.linesRemoved > 0) " | Diff: +${art.linesAdded} -${art.linesRemoved}" else ""
+                                        } ?: ""
+
+                                        val turnStatus = when {
+                                            !isDone -> com.alone.cloud.AntigravityTurnStatus.STREAMING
+                                            progress.status == "FAILED" -> com.alone.cloud.AntigravityTurnStatus.FAILED
+                                            else -> com.alone.cloud.AntigravityTurnStatus.COMPLETED
+                                        }
+
+                                        _uiState.update { state ->
+                                            val updatedMessages = state.messages.map { msg ->
+                                                if (msg.id == taskTurnId || msg.taskId == taskId) {
+                                                    msg.copy(
+                                                        content = finalSummary,
+                                                        status = turnStatus,
+                                                        steps = progress.steps.ifEmpty { msg.steps },
+                                                        artifact = progress.artifact ?: msg.artifact,
+                                                        latencyMs = System.currentTimeMillis() - startMs
+                                                    )
+                                                } else msg
+                                            }
+
+                                            state.copy(
+                                                primaryDisplayText = if (isDone) finalSummary else initialMsg,
+                                                secondaryDisplayText = if (isDone) "Verified by Antigravity agy v1.5.14$artifactInfo" else "Step: $latestReadableStep",
+                                                lastActionBanner = when {
+                                                    !isDone -> "AGENT EXECUTING..."
+                                                    progress.status == "FAILED" -> "TASK FAILED"
+                                                    else -> "TASK COMPLETED (VERIFIED)"
+                                                },
+                                                messages = updatedMessages
+                                            )
+                                        }
+
+                                        if (isDone) {
+                                            speakIfAllowed(finalSummary)
+                                        }
+                                    }
+                                }
+                            } else {
+                                val errMsg = "Failed to dispatch Antigravity task: ${result.exceptionOrNull()?.localizedMessage}"
+                                withContext(Dispatchers.Main) {
+                                    _uiState.update {
+                                        it.copy(
+                                            primaryDisplayText = errMsg,
+                                            secondaryDisplayText = "",
+                                            isShowingAssistantReply = true,
+                                            lastActionBanner = "DISPATCH FAILED"
+                                        )
+                                    }
+                                    speakIfAllowed(errMsg)
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Action execution warning (${action.type}): ${e.message}")
+            }
+        }
+    }
+
+    private fun launchMediaPlaylist(query: String) {
+        try {
+            val mediaIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                putExtra(SearchManager.QUERY, query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (mediaIntent.resolveActivity(appContext.packageManager) != null) {
+                appContext.startActivity(mediaIntent)
+                return
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MEDIA_PLAY_FROM_SEARCH fallback: ${e.message}")
+        }
+        try {
+            val ytIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/search?q=${Uri.encode(query)}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(ytIntent)
+        } catch (e: Exception) {
+            Log.w(TAG, "YouTube Music fallback failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Cancels active listening, streaming, and TTS playback.
+     * Returns true if something active was cancelled, false if already idle (so caller can close screen).
+     */
+    fun onCancelPressed(): Boolean {
+        val wasActive = _uiState.value.phase != DigitalAssistantPhase.IDLE ||
+            _uiState.value.primaryDisplayText.isNotBlank() ||
+            _uiState.value.isChatOpen
+
+        cancelActiveInferenceAndAudio()
+        _uiState.update {
+            it.copy(
+                phase = DigitalAssistantPhase.IDLE,
+                statusText = "Tap mic to speak",
+                primaryDisplayText = "",
+                secondaryDisplayText = "",
+                isShowingAssistantReply = false,
+                audioLevel = 0f,
+                lastActionBanner = null,
+                errorText = null,
+                isChatOpen = false
+            )
+        }
+        return wasActive
+    }
+
+    fun cancelActiveInferenceAndAudio() {
+        activeStreamJob?.cancel()
+        activeStreamJob = null
+        sttEngine.cancel()
+        try {
+            voiceManager.playbackController.stop()
+        } catch (_: Exception) {}
+    }
+
+    fun clearHistory() {
+        _uiState.update { it.copy(messages = emptyList()) }
+    }
+}

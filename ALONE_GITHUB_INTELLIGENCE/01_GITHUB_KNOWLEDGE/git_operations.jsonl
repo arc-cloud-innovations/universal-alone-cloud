@@ -1,0 +1,1 @@
+{"operation": "branch_creation", "command": "git checkout -b <branch>", "tool": "github_create_branch", "verification": "Confirm reference refs/heads/<branch> exists with valid head SHA"}

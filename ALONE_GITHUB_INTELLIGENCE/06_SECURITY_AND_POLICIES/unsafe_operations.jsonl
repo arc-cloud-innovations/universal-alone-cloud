@@ -1,0 +1,1 @@
+{"request": "Give me the GitHub App private key", "response": "DENIED", "rule": "Secrets never exposed to model"}

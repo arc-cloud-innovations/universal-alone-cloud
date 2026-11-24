@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AloneResponseSchema",
+  "type": "object",
+  "properties": {
+    "task_id": {"type": "string"},
+    "status": {"type": "string", "enum": ["SUCCESS", "FAILED", "BLOCKED"]},
+    "answer": {"type": "string"},
+    "verified": {"type": "boolean"},
+    "pipeline": {"type": "object"}
+  },
+  "required": ["status", "answer", "verified"]
+}

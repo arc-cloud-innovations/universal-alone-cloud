@@ -1,0 +1,37 @@
+# DPO (Direct Preference Optimization) Hyperparameters for ALONE Mistral Alignment
+model:
+  sft_model_checkpoint: "./checkpoints/sft_mistral_alone/checkpoint-best"
+  ref_model_checkpoint: null # If null, loads freeze copy of SFT model
+  torch_dtype: "bfloat16"
+  max_seq_length: 4096
+  max_prompt_length: 2048
+
+dpo:
+  beta: 0.1 # Implicit KL penalty coefficient
+  loss_type: "sigmoid" # standard DPO loss
+  label_smoothing: 0.0
+
+training:
+  output_dir: "./checkpoints/dpo_mistral_alone"
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 16
+  learning_rate: 5.0e-6
+  min_learning_rate: 5.0e-7
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  num_train_epochs: 2
+  warmup_ratio: 0.1
+  lr_scheduler_type: "cosine"
+  logging_steps: 5
+  save_strategy: "steps"
+  save_steps: 50
+  save_total_limit: 2
+  seed: 42
+  bf16: true
+  gradient_checkpointing: true
+
+data:
+  preference_file: "datasets/dpo_preference_data.jsonl"
+  val_split_ratio: 0.05
+

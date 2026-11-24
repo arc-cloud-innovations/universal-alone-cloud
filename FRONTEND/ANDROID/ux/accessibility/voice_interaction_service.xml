@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.alone.assistant.AloneVoiceInteractionSessionService"
+    android:recognitionService="com.alone.speech.AloneRecognitionService"
+    android:settingsActivity="com.alone.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLocalInteraction="true" />

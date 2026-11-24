@@ -1,0 +1,1 @@
+{"prompt": "Create a branch called release-v2 on arc-cloud-cli", "selected_tool": "github_create_branch", "arguments": {"repo": "arc-cloud-cli", "branch": "release-v2", "base_branch": "main"}}

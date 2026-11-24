@@ -1,0 +1,65 @@
+{
+  "version": "1.0.0",
+  "service": "ALONE Neural RAG & Software Engineering Intelligence",
+  "endpoints": {
+    "health": "GET /api/v1/rag/health",
+    "ingest": "POST /api/v1/rag/ingest",
+    "analyze": "POST /api/v1/rag/analyze",
+    "predict": "POST /api/v1/rag/predict",
+    "history": "GET /api/v1/rag/history"
+  },
+  "constants": {
+    "embedding_dims": 384,
+    "past_cutoff_hours": 24,
+    "max_top_k": 25,
+    "default_top_k": 5,
+    "score_min": 0.0,
+    "score_max": 1.0
+  },
+  "schemas": {
+    "RAGIngestRequest": {
+      "required": ["user_id", "action_name", "content"],
+      "properties": {
+        "user_id": "string",
+        "action_name": "string",
+        "content": "string",
+        "repository_full_name": "string | null",
+        "category": "string (default: MOVEMENT)",
+        "success_score": "number [0.0..1.0] (default: 1.0)",
+        "metadata": "object"
+      }
+    },
+    "RAGAnalyzeRequest": {
+      "required": ["user_id", "query"],
+      "properties": {
+        "user_id": "string",
+        "query": "string",
+        "repository_full_name": "string | null",
+        "top_k": "integer [1..25] (default: 5)"
+      }
+    },
+    "RAGPredictRequest": {
+      "required": ["user_id", "goal"],
+      "properties": {
+        "user_id": "string",
+        "goal": "string",
+        "repository_full_name": "string | null",
+        "top_k": "integer [1..25] (default: 5)"
+      }
+    },
+    "MovementRecord": {
+      "properties": {
+        "id": "string (uuid)",
+        "user_id": "string",
+        "repository_full_name": "string | null",
+        "category": "string",
+        "action_name": "string",
+        "content": "string",
+        "success_score": "number [0.0..1.0]",
+        "similarity": "number [-1.0..1.0]",
+        "created_at": "string (ISO-8601 UTC)"
+      }
+    }
+  }
+}
+

@@ -1,0 +1,10 @@
+{"test_id": "T1", "input": "Google CEO name?", "expected_depth": "EXACT", "expected_output": "Sundar Pichai", "forbidden_terms": ["biography", "born", "IIT", "Stanford", "earning", "Alphabet Inc was founded"]}
+{"test_id": "T2", "input": "Just the name of Google's founder", "expected_depth": "EXACT", "expected_output": "Larry Page and Sergey Brin", "forbidden_terms": ["Stanford", "garage", "Menlo Park", "PhD"]}
+{"test_id": "T3", "input": "Google's current CEO, only name", "expected_depth": "EXACT", "expected_output": "Sundar Pichai", "forbidden_terms": ["biography", "Alphabet", "career", "history"]}
+{"test_id": "T4", "input": "Who is Google's CEO?", "expected_depth": "SHORT", "expected_output": "Sundar Pichai", "max_sentences": 2}
+{"test_id": "T5", "input": "Explain Google's CEO", "expected_depth": "DETAILED", "expected_output": "Sundar Pichai", "min_sentences": 2}
+{"test_id": "T6", "input": "Google directors names only", "expected_depth": "EXACT", "expected_output": "Sundar Pichai", "forbidden_terms": ["biography", "compensation"]}
+{"test_id": "T7", "input": "Open YouTube", "expected_depth": "TASK_EXECUTION", "expected_action": "OPEN_APPLICATION", "target": "YouTube"}
+{"test_id": "T8", "input": "What is YouTube?", "expected_depth": "SHORT", "forbidden_action": "OPEN_APPLICATION", "min_sentences": 1}
+{"test_id": "T9", "input": "Search latest Google AI news", "expected_depth": "DEEP_RESEARCH", "requires_sources": true}
+{"test_id": "T10", "input": "Create a GitHub repository", "expected_depth": "TASK_EXECUTION", "expected_action": "OPEN_GITHUB_HUB"}
