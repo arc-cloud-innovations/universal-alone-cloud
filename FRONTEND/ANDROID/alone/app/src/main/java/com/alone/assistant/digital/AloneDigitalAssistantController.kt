@@ -5,12 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
+import android.speech.tts.TextToSpeech
 import android.util.Log
 import com.alone.actions.FlashlightAction
 import com.alone.actions.OpenAppAction
 import com.alone.actions.SystemInfoAction
 import com.alone.cloud.AntigravityCloudClient
 import com.alone.voice.SpeechPriority
+import com.alone.voice.VoiceLanguage
 import com.alone.voice.VoiceManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,14 +22,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class DigitalAssistantPhase {
     IDLE,
     LISTENING,
     THINKING,
     SPEAKING
+}
+
+enum class AssistantConversationProvider {
+    ANTIGRAVITY_AGENT,
+    ALONE_BRAIN
 }
 
 data class DigitalAssistantUiState(
@@ -38,7 +47,7 @@ data class DigitalAssistantUiState(
     val isShowingAssistantReply: Boolean = false,
     val audioLevel: Float = 0f,
     val selectedModelId: String = "antigravity-auto",
-    val activeModelLabel: String = "Google Antigravity agy v1.5.14",
+    val activeModelLabel: String = "Google Antigravity agy v1.5.17",
     val activeIntent: String? = null,
     val executedTools: List<String> = emptyList(),
     val webSourcesCount: Int = 0,
@@ -52,7 +61,18 @@ data class DigitalAssistantUiState(
     val chatSessionNumber: Int = 1,
     val activeRoutingPath: String? = null,
     val activeLatencyMs: Double = 0.0,
-    val isIdeMirrorActive: Boolean = true
+    val isIdeMirrorActive: Boolean = false,
+    val activeTaskId: String? = null,
+    val pendingApproval: com.alone.cloud.AntigravityApprovalRequest? = null,
+    val pendingPlanGoal: String? = null,
+    val pendingPlanMarkdown: String? = null,
+    val pendingPlanSteps: List<String> = emptyList(),
+    val isGeneratingPlan: Boolean = false,
+    val generatedPdfReport: GeneratedPdfReport? = null,
+    val savedHistory: List<AloneSavedConversation> = emptyList(),
+    val activeSavedConversationId: String? = null,
+    val activeProvider: AssistantConversationProvider = AssistantConversationProvider.ANTIGRAVITY_AGENT,
+    val activeConversationId: String = ""
 )
 
 /**
@@ -86,6 +106,47 @@ class AloneDigitalAssistantController private constructor(private val appContext
     private val flashlightAction = FlashlightAction(appContext)
     private val systemInfoAction = SystemInfoAction(appContext)
     private val cloudClient = AntigravityCloudClient.getInstance(appContext)
+    private val docHistoryStore = AloneDocumentHistoryStore(appContext)
+    private val githubAuthManager = com.alone.integrations.github.GitHubAuthorizationManager.getInstance(appContext)
+
+    init {
+        scope.launch {
+            githubAuthManager.refreshStatus()
+        }
+    }
+
+    /**
+     * Returns a formatted summary of the user's authorized GitHub account and repositories
+     * from Supabase (`github_connections`, `github_installations`, `github_repositories`).
+     */
+    suspend fun getAuthorizedGitHubSummary(): String {
+        if (githubAuthManager.statusState.value == null) {
+            githubAuthManager.refreshStatus()
+        }
+        val status = githubAuthManager.statusState.value
+        val profile = status?.userProfile
+        val repos = status?.installations?.flatMap { it.repositories } ?: emptyList()
+        if (profile == null && repos.isEmpty()) {
+            return "No GitHub account is currently authorized. Open Settings → GitHub to connect your account."
+        }
+        val sb = StringBuilder()
+        sb.append("Authorized GitHub Account: **${profile?.fullName ?: "Connected"}**")
+        if (!profile?.email.isNullOrBlank()) sb.append(" (${profile?.email})")
+        sb.append("\n")
+        val instId = status?.installations?.firstOrNull()?.installationId
+        if (instId != null && instId > 0L) {
+            sb.append("GitHub App Installation ID: `$instId`\n")
+        }
+        if (repos.isNotEmpty()) {
+            sb.append("Authorized Repositories (${repos.size}):\n")
+            repos.take(10).forEach { r ->
+                sb.append("- `${r.fullName}` (${r.defaultBranch})\n")
+            }
+        } else {
+            sb.append("Repositories: None synced yet.")
+        }
+        return sb.toString().trim()
+    }
 
     private var currentChatSessionId: String = java.util.UUID.randomUUID().toString()
 
@@ -93,7 +154,8 @@ class AloneDigitalAssistantController private constructor(private val appContext
         DigitalAssistantUiState(
             ragMemoryCount = ragStore.memoryCount(
                 com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value?.id
-            )
+            ),
+            savedHistory = docHistoryStore.loadAll()
         )
     )
     val uiState: StateFlow<DigitalAssistantUiState> = _uiState.asStateFlow()
@@ -104,7 +166,21 @@ class AloneDigitalAssistantController private constructor(private val appContext
     private var navigationCallback: ((String) -> Unit)? = null
 
     init {
-        startIdeLiveMirror()
+        // Load saved conversations from Supabase alone_chat_messages + local store
+        refreshHistoryFromSupabase()
+    }
+
+    fun refreshHistoryFromSupabase() {
+        scope.launch(Dispatchers.IO) {
+            val remote = cloudClient.fetchAloneChatMessagesHistory(80)
+            val local = docHistoryStore.loadAll()
+            val merged = (local + remote)
+                .distinctBy { it.taskInput.trim().lowercase() + "|" + it.finalSummary.take(40) }
+                .sortedByDescending { it.timestampMs }
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(savedHistory = merged) }
+            }
+        }
     }
 
     /**
@@ -117,10 +193,14 @@ class AloneDigitalAssistantController private constructor(private val appContext
                 withContext(Dispatchers.Main) {
                     if (ideTurns.isNotEmpty() && _uiState.value.isIdeMirrorActive) {
                         _uiState.update { state ->
-                            val latestTurn = ideTurns.lastOrNull()
+                            // Preserve local phone-dispatched turns that may not be in ideTurns yet
+                            val localDispatchedTurns = state.messages.filter { it.id.startsWith("task_agent_") || it.id.startsWith("user_") }
+                            val merged = (ideTurns + localDispatchedTurns).distinctBy { it.id }.sortedBy { it.timestampMs }
+
+                            val latestTurn = merged.lastOrNull()
                             val latestSummary = latestTurn?.content ?: state.primaryDisplayText
                             state.copy(
-                                messages = ideTurns,
+                                messages = merged,
                                 primaryDisplayText = if (state.phase == DigitalAssistantPhase.IDLE && !state.isShowingAssistantReply) latestSummary else state.primaryDisplayText,
                                 lastActionBanner = "IDE AGENT CHAT SYNCED"
                             )
@@ -143,7 +223,11 @@ class AloneDigitalAssistantController private constructor(private val appContext
                 val fresh = cloudClient.fetchIdeSessionTurns()
                 withContext(Dispatchers.Main) {
                     if (fresh.isNotEmpty()) {
-                        _uiState.update { it.copy(messages = fresh) }
+                        _uiState.update { state ->
+                            val localDispatchedTurns = state.messages.filter { it.id.startsWith("task_agent_") || it.id.startsWith("user_") }
+                            val merged = (fresh + localDispatchedTurns).distinctBy { it.id }.sortedBy { it.timestampMs }
+                            state.copy(messages = merged)
+                        }
                     }
                 }
             }
@@ -158,10 +242,787 @@ class AloneDigitalAssistantController private constructor(private val appContext
             val fresh = cloudClient.fetchIdeSessionTurns()
             withContext(Dispatchers.Main) {
                 if (fresh.isNotEmpty()) {
-                    _uiState.update { it.copy(messages = fresh, lastActionBanner = "IDE MIRROR REFRESHED") }
+                    _uiState.update { state ->
+                        val localDispatchedTurns = state.messages.filter { it.id.startsWith("task_agent_") || it.id.startsWith("user_") }
+                        val merged = (fresh + localDispatchedTurns).distinctBy { it.id }.sortedBy { it.timestampMs }
+                        state.copy(messages = merged, lastActionBanner = "IDE MIRROR REFRESHED")
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Dispatches an Antigravity task directly from the phone into Supabase Cloud.
+     * The task is claimed and executed by the macOS daemon using agy v1.5.14,
+     * while the user can freely stay on or leave the screen.
+     */
+    // -------------------------------------------------------------------------
+    // Plan Generator — builds a structured step list from the user's goal text
+    // -------------------------------------------------------------------------
+    private fun generateExecutionPlan(goal: String): List<String> {
+        val g = goal.lowercase()
+        return when {
+            g.contains("github") && (g.contains("copilot") || g.contains("bug") || g.contains("issue") || g.contains("error") || g.contains("codespace")) ->
+                listOf(
+                    "Authenticate with authorized GitHub account",
+                    "Connect to authorized repository",
+                    "Read and analyze total project status",
+                    "Run GitHub Copilot scan for bugs, issues & errors",
+                    "Identify root causes and affected files",
+                    "Apply automated fixes via GitHub Copilot",
+                    "Verify fixes and generate summary report"
+                )
+            g.contains("github") || g.contains("repo") || g.contains("repository") ->
+                listOf(
+                    "Authenticate with authorized GitHub account",
+                    "Fetch repository state and branches",
+                    "Read project structure and status",
+                    "Execute requested repository operation",
+                    "Verify result and summarize changes"
+                )
+            g.contains("copilot") || g.contains("bug") || g.contains("fix") || g.contains("issue") ->
+                listOf(
+                    "Scan codebase for bugs, issues and errors",
+                    "Identify problematic files and line ranges",
+                    "Generate fix candidates with Copilot",
+                    "Apply selected fixes to workspace",
+                    "Run build verification",
+                    "Summarize resolved issues"
+                )
+            g.contains("build") || g.contains("gradle") || g.contains("compile") ->
+                listOf(
+                    "Check dependency versions and lock files",
+                    "Run Gradle clean build",
+                    "Parse compiler errors and warnings",
+                    "Apply fixes for build failures",
+                    "Confirm BUILD SUCCESSFUL",
+                    "Report build summary"
+                )
+            g.contains("git") && (g.contains("status") || g.contains("diff") || g.contains("commit")) ->
+                listOf(
+                    "Connect to workspace: ARC CLOUD/ALONE",
+                    "Run git status and diff inspection",
+                    "Identify modified, staged and untracked files",
+                    "Summarize workspace state"
+                )
+            g.contains("delete") || g.contains("remove") || g.contains("rm ") || g.contains("clean") ->
+                listOf(
+                    "Inspect target path in workspace",
+                    "Verify removal scope and safety",
+                    "Delete requested target from workspace",
+                    "Confirm removal on disk and summarize"
+                )
+            g.contains("create") || g.contains("folder") || g.contains("file") || g.contains("add") ->
+                listOf(
+                    "Validate target path in workspace",
+                    "Create requested folder / file structure",
+                    "Verify creation succeeded on disk",
+                    "Confirm result and summarize"
+                )
+            g.contains("explain") || g.contains("analyze") || g.contains("summary") || g.contains("summarize") || g.contains("document") || g.contains("report") ->
+                listOf(
+                    "Inspect relevant files and project context",
+                    "Analyze structure, symbols and behavior",
+                    "Draft structured output document",
+                    "Verify claims against observed files"
+                )
+            g.contains("test") || g.contains("unit test") || g.contains("verify") ->
+                listOf(
+                    "Locate test suites in workspace",
+                    "Execute test runner",
+                    "Parse pass / fail results",
+                    "Report verified test summary"
+                )
+            else ->
+                listOf(
+                    "Inspect target workspace files and symbols for: ${goal.take(48)}",
+                    "Design component changes and affected interfaces",
+                    "Implement requested changes across target files",
+                    "Verify build, tests, and live behavior"
+                )
+        }
+    }
+
+    private fun buildPlanExplanation(goal: String, steps: List<String>): String {
+        val g = goal.lowercase()
+        val actionSummary = when {
+            g.contains("delete") || g.contains("remove") || g.contains("rm ") ->
+                "Locate the target in the workspace, verify safe removal scope, delete it, and confirm removal on disk."
+            g.contains("create") || g.contains("folder") || g.contains("file") || g.contains("add") ->
+                "Validate the workspace path, create the requested target, and verify it exists on disk."
+            g.contains("explain") || g.contains("analyze") || g.contains("summary") || g.contains("summarize") || g.contains("document") || g.contains("report") ->
+                "Inspect the relevant workspace files, analyze their structure, and generate a verified output document."
+            g.contains("build") || g.contains("gradle") || g.contains("compile") ->
+                "Check dependencies, run the Gradle build, fix any compiler errors, and verify a clean build."
+            g.contains("github") || g.contains("bug") || g.contains("fix") || g.contains("issue") ->
+                "Scan the codebase for the reported issue, apply targeted fixes, and verify the result."
+            else ->
+                "Inspect relevant workspace files, design the exact changes, implement each step, and verify the output."
+        }
+        return "$actionSummary (${steps.size} steps; awaiting your Proceed approval.)"
+    }
+
+    private fun formatAntigravityPlanDocument(goal: String, steps: List<String>): String {
+        val numbered = steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
+        val explanation = buildPlanExplanation(goal, steps)
+        return buildString {
+            appendLine("### Goal / Problem Statement")
+            appendLine(goal)
+            appendLine()
+            appendLine("### Architecture / Findings")
+            appendLine(explanation)
+            appendLine()
+            appendLine("### Implementation Steps")
+            appendLine(numbered)
+            appendLine()
+            appendLine("### Verification Plan")
+            append("Run relevant build/test/filesystem checks after execution and report verified results.")
+        }
+    }
+
+    fun dispatchAntigravityTask(goal: String) {
+        val cleanGoal = goal.trim()
+        if (cleanGoal.isBlank()) return
+
+        cancelActiveInferenceAndAudio()
+
+        val planTurnId = "plan_${System.currentTimeMillis()}"
+        val userTurnId = "user_${System.currentTimeMillis() + 1}"
+
+        val userTurn = AssistantChatTurn(
+            id = userTurnId,
+            role = "user",
+            content = cleanGoal,
+            modelName = "User Task",
+            timestampMs = System.currentTimeMillis()
+        )
+
+        val initialPlanTurn = AssistantChatTurn(
+            id = planTurnId,
+            role = "plan",
+            content = "### Plan Explanation\nInspecting workspace files and designing a real Antigravity Implementation Plan for your task...",
+            modelName = "Execution Plan",
+            timestampMs = System.currentTimeMillis() + 1
+        )
+
+        _uiState.update { state ->
+            state.copy(
+                phase = DigitalAssistantPhase.THINKING,
+                isGeneratingPlan = true,
+                statusText = "Inspecting workspace & designing plan...",
+                primaryDisplayText = cleanGoal,
+                secondaryDisplayText = "Antigravity Agent is inspecting the workspace to build a plan...",
+                isShowingAssistantReply = true,
+                pendingPlanGoal = null,
+                pendingPlanMarkdown = null,
+                pendingPlanSteps = emptyList(),
+                generatedPdfReport = null,
+                lastActionBanner = "DESIGNING PLAN",
+                messages = state.messages + userTurn + initialPlanTurn
+            )
+        }
+
+        val isSimpleGreeting = cleanGoal.lowercase().trimEnd('!', '.', '?') in setOf(
+            "hi", "hello", "hey", "hii", "yo", "good morning", "good evening", "good afternoon", "thanks", "thank you"
+        )
+        if (isSimpleGreeting) {
+            val quickSteps = listOf("Respond to greeting and check ALONE workspace readiness")
+            val quickPlan = formatAntigravityPlanDocument(cleanGoal, quickSteps)
+            _uiState.update { state ->
+                state.copy(
+                    phase = DigitalAssistantPhase.IDLE,
+                    isGeneratingPlan = false,
+                    pendingPlanGoal = cleanGoal,
+                    pendingPlanMarkdown = quickPlan,
+                    pendingPlanSteps = quickSteps,
+                    statusText = "Plan ready — awaiting your approval",
+                    secondaryDisplayText = "Review the quick plan and tap Proceed to respond.",
+                    lastActionBanner = "PLAN APPROVAL REQUIRED",
+                    messages = state.messages.map { if (it.id == planTurnId) initialPlanTurn.copy(content = quickPlan) else it }
+                )
+            }
+            speakIfAllowed("Ready, sir. Tap Proceed to send your greeting.")
+            return
+        }
+
+        speakIfAllowed("Inspecting the workspace to prepare your implementation plan, sir.")
+
+        scope.launch(Dispatchers.IO) {
+            val workerStatus = cloudClient.fetchWorkerStatus()
+            val isMacOnline = workerStatus.isOnline
+            val user = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value
+            val planResult = cloudClient.submitTask(
+                goal = cleanGoal,
+                userId = user?.id?.takeIf { !user.isGuest },
+                triggerSource = "PHONE_PLAN",
+                planSteps = emptyList(),
+                agentSessionId = currentChatSessionId
+            )
+
+            if (planResult.isSuccess) {
+                val planTaskId = planResult.getOrThrow()
+                _uiState.update { it.copy(activeTaskId = planTaskId, pendingApproval = null) }
+                if (!isMacOnline) {
+                    withContext(Dispatchers.Main) {
+                        _uiState.update { it.copy(statusText = "Cloud Automation planning (Supabase)...") }
+                    }
+                    launch {
+                        cloudClient.triggerCloudExecution(planTaskId)
+                        Unit
+                    }
+                } else {
+                    // Failover: if Mac closes/sleeps before claiming within 12s, run in Supabase Cloud
+                    launch {
+                        kotlinx.coroutines.delay(12_000L)
+                        val (st, _) = cloudClient.getTaskStatus(planTaskId)
+                        if (st in listOf("PENDING", "CREATED")) {
+                            withContext(Dispatchers.Main) {
+                                _uiState.update { it.copy(statusText = "Mac asleep — Cloud Automation planning...") }
+                            }
+                            cloudClient.triggerCloudExecution(planTaskId)
+                        }
+                        Unit
+                    }
+                }
+
+                var planFinalized = false
+                withTimeoutOrNull(120_000L) {
+                    cloudClient.streamTaskProgress(planTaskId).collect { progress ->
+                        val isDone = progress.isFinished
+                        val status = progress.status
+                        val stepCount = progress.steps.size
+
+                        if (!isDone) {
+                            withContext(Dispatchers.Main) {
+                                _uiState.update { state ->
+                                    state.copy(
+                                        statusText = if (stepCount > 0) "Inspecting workspace ($stepCount checks)..." else "Inspecting workspace & designing plan..."
+                                    )
+                                }
+                            }
+                        } else {
+                            planFinalized = true
+                            val fallbackSteps = generateExecutionPlan(cleanGoal)
+                            val generatedPlan = progress.finalSummary?.trim()
+                                ?.takeIf { it.isNotBlank() && status != "FAILED" && status != "CANCELLED" }
+                                ?: formatAntigravityPlanDocument(cleanGoal, fallbackSteps)
+
+                            val parsedSteps = generatedPlan.lines()
+                                .map { it.trim() }
+                                .filter { it.matches(Regex("^\\d+\\.\\s+.*")) }
+                                .ifEmpty { fallbackSteps }
+
+                            withContext(Dispatchers.Main) {
+                                _uiState.update { state ->
+                                    val updatedPlanTurn = initialPlanTurn.copy(content = generatedPlan)
+                                    state.copy(
+                                        phase = DigitalAssistantPhase.IDLE,
+                                        isGeneratingPlan = false,
+                                        activeTaskId = null,
+                                        pendingPlanGoal = cleanGoal,
+                                        pendingPlanMarkdown = generatedPlan,
+                                        pendingPlanSteps = parsedSteps,
+                                        statusText = "Plan ready — awaiting your approval",
+                                        secondaryDisplayText = "Review the generated plan and tap Proceed to execute.",
+                                        lastActionBanner = "PLAN APPROVAL REQUIRED",
+                                        messages = state.messages.map { if (it.id == planTurnId) updatedPlanTurn else it }
+                                    )
+                                }
+                                speakIfAllowed("Plan ready, sir. I've inspected the workspace and prepared ${parsedSteps.size} steps. Tap Proceed to execute, or Reject to cancel.")
+                            }
+                        }
+                    }
+                }
+                if (!planFinalized) {
+                    val fallbackSteps = generateExecutionPlan(cleanGoal)
+                    val fallbackPlan = formatAntigravityPlanDocument(cleanGoal, fallbackSteps)
+                    withContext(Dispatchers.Main) {
+                        _uiState.update { state ->
+                            val updatedPlanTurn = initialPlanTurn.copy(content = fallbackPlan)
+                            state.copy(
+                                phase = DigitalAssistantPhase.IDLE,
+                                isGeneratingPlan = false,
+                                activeTaskId = null,
+                                pendingPlanGoal = cleanGoal,
+                                pendingPlanMarkdown = fallbackPlan,
+                                pendingPlanSteps = fallbackSteps,
+                                statusText = "Plan ready — awaiting your approval",
+                                secondaryDisplayText = "Review the generated plan and tap Proceed to execute.",
+                                lastActionBanner = "PLAN APPROVAL REQUIRED",
+                                messages = state.messages.map { if (it.id == planTurnId) updatedPlanTurn else it }
+                            )
+                        }
+                        speakIfAllowed("Plan ready, sir. Tap Proceed to execute, or Reject to cancel.")
+                    }
+                }
+            } else {
+                val fallbackSteps = generateExecutionPlan(cleanGoal)
+                val fallbackPlan = formatAntigravityPlanDocument(cleanGoal, fallbackSteps)
+                withContext(Dispatchers.Main) {
+                    _uiState.update { state ->
+                        val updatedPlanTurn = initialPlanTurn.copy(content = fallbackPlan)
+                        state.copy(
+                            phase = DigitalAssistantPhase.IDLE,
+                            isGeneratingPlan = false,
+                            pendingPlanGoal = cleanGoal,
+                            pendingPlanMarkdown = fallbackPlan,
+                            pendingPlanSteps = fallbackSteps,
+                            statusText = "Plan ready — awaiting your approval",
+                            lastActionBanner = "PLAN APPROVAL REQUIRED",
+                            messages = state.messages.map { if (it.id == planTurnId) updatedPlanTurn else it }
+                        )
+                    }
+                    speakIfAllowed("Plan ready, sir. Tap Proceed to execute, or Reject to cancel.")
+                }
+            }
+        }
+    }
+
+    fun approvePendingPlan() {
+        val cleanGoal = _uiState.value.pendingPlanGoal?.trim().orEmpty()
+        val approvedMarkdown = _uiState.value.pendingPlanMarkdown?.trim()
+        val planSteps = _uiState.value.pendingPlanSteps
+        if (cleanGoal.isBlank()) return
+
+        val executionGoal = if (!approvedMarkdown.isNullOrBlank()) {
+            "Execute the following approved Antigravity Implementation Plan step-by-step on the workspace, and verify the result:\n\n$approvedMarkdown\n\nOriginal User Request: $cleanGoal"
+        } else {
+            cleanGoal
+        }
+
+        val taskTurnId = "task_agent_${System.currentTimeMillis()}"
+        val initialAgentTurn = AssistantChatTurn(
+            id = taskTurnId,
+            role = "assistant",
+            content = "Dispatching approved plan to Antigravity on macOS host...",
+            modelName = _uiState.value.activeModelLabel,
+            actionLabel = "ANTIGRAVITY_TASK",
+            status = com.alone.cloud.AntigravityTurnStatus.STREAMING,
+            steps = emptyList(),
+            latencyMs = 0L,
+            timestampMs = System.currentTimeMillis()
+        )
+
+        _uiState.update { state ->
+            state.copy(
+                phase = DigitalAssistantPhase.THINKING,
+                isGeneratingPlan = false,
+                statusText = "Executing approved plan...",
+                secondaryDisplayText = "Plan approved — executing steps on macOS host...",
+                pendingPlanGoal = null,
+                pendingPlanMarkdown = null,
+                pendingPlanSteps = emptyList(),
+                lastActionBanner = "EXECUTING APPROVED PLAN",
+                messages = state.messages + initialAgentTurn
+            )
+        }
+
+        speakIfAllowed("Plan approved, sir. Executing the planned steps now.")
+
+        scope.launch(Dispatchers.IO) {
+            val user = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value
+            val result = cloudClient.submitTask(
+                goal = executionGoal,
+                userId = user?.id?.takeIf { !user.isGuest },
+                triggerSource = "PHONE_CHAT",
+                planSteps = planSteps,
+                agentSessionId = currentChatSessionId
+            )
+
+            if (result.isSuccess) {
+                val taskId = result.getOrThrow()
+                _uiState.update { it.copy(activeTaskId = taskId, pendingApproval = null) }
+                com.alone.cloud.AntigravityTaskCompletionWatcher.getInstance(appContext).watchTask(taskId, cleanGoal)
+                val isGitHubAccountTask = cleanGoal.lowercase().let { g ->
+                    g.contains("github") || g.contains("repository") || g.contains("repo ")
+                }
+                if (!cloudClient.fetchWorkerStatus().isOnline || isGitHubAccountTask) {
+                    launch {
+                        cloudClient.triggerCloudExecution(taskId)
+                        Unit
+                    }
+                } else {
+                    launch {
+                        kotlinx.coroutines.delay(12_000L)
+                        val (st, _) = cloudClient.getTaskStatus(taskId)
+                        if (st in listOf("PENDING", "CREATED")) {
+                            cloudClient.triggerCloudExecution(taskId)
+                        }
+                        Unit
+                    }
+                }
+
+                val startMs = System.currentTimeMillis()
+                var announcedApprovalId: String? = null
+
+                cloudClient.streamTaskProgress(taskId).collect { progress ->
+                    val isDone  = progress.isFinished
+                    val status  = progress.status
+                    val stepCount = progress.steps.size
+                    val approval = progress.pendingApproval
+
+                    val displayText = when {
+                        status == "WAITING_FOR_APPROVAL" -> "Waiting for your approval: ${approval?.description ?: "Sensitive operation"}"
+                        status == "CANCELLED" -> "Task cancelled by user."
+                        isDone && status == "FAILED" -> progress.finalSummary?.ifBlank { null } ?: "Task failed on macOS host."
+                        isDone -> progress.finalSummary?.ifBlank { null } ?: "Antigravity task completed successfully."
+                        else -> progress.finalSummary?.ifBlank { null } ?: "⚡ Running · $stepCount steps done"
+                    }
+
+                    val turnStatus = when {
+                        !isDone        -> com.alone.cloud.AntigravityTurnStatus.STREAMING
+                        status == "FAILED" || status == "CANCELLED" -> com.alone.cloud.AntigravityTurnStatus.FAILED
+                        else           -> com.alone.cloud.AntigravityTurnStatus.COMPLETED
+                    }
+
+                    // Keep steps for expandable Execution Details accordion (collapsed by default in UI)
+                    val updatedTurn = initialAgentTurn.copy(
+                        taskId   = taskId,
+                        content  = displayText,
+                        status   = turnStatus,
+                        steps    = progress.steps,
+                        artifact = progress.artifact,
+                        latencyMs = System.currentTimeMillis() - startMs
+                    )
+
+                    // Generate full-lifecycle PDF Report (Input -> Plan -> Working/Thinking -> Execution Steps -> Final Output)
+                    val pdfReport = if (isDone) {
+                        AlonePdfDocumentGenerator.generateTaskReportPdf(
+                            context = appContext,
+                            taskInput = cleanGoal,
+                            planMarkdown = approvedMarkdown,
+                            steps = progress.steps,
+                            finalOutput = displayText,
+                            modelName = _uiState.value.activeModelLabel,
+                            statusLabel = status,
+                            latencyMs = updatedTurn.latencyMs,
+                            artifact = progress.artifact
+                        )
+                    } else {
+                        null
+                    }
+                    val cleanSummary = AloneRichTextStyler.extractCleanFinalSummary(displayText)
+                    val updatedHistory = if (isDone) {
+                        docHistoryStore.upsert(
+                            AloneSavedConversation(
+                                id = taskId,
+                                taskInput = cleanGoal,
+                                planMarkdown = approvedMarkdown,
+                                finalSummary = cleanSummary,
+                                pdfPath = pdfReport?.filePath,
+                                pdfFileName = pdfReport?.fileName,
+                                pdfPageCount = pdfReport?.pageCount ?: 1,
+                                modelName = _uiState.value.activeModelLabel,
+                                status = status,
+                                latencyMs = updatedTurn.latencyMs,
+                                timestampMs = System.currentTimeMillis()
+                            )
+                        )
+                    } else {
+                        null
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        _uiState.update { state ->
+                            val updatedMessages = state.messages.map { m ->
+                                if (m.id == taskTurnId) updatedTurn else m
+                            }
+                            state.copy(
+                                messages        = updatedMessages,
+                                primaryDisplayText = cleanSummary,
+                                activeTaskId    = if (isDone) null else taskId,
+                                pendingApproval = approval,
+                                generatedPdfReport = pdfReport ?: state.generatedPdfReport,
+                                savedHistory    = updatedHistory ?: state.savedHistory,
+                                activeSavedConversationId = if (isDone) taskId else state.activeSavedConversationId,
+                                statusText      = when {
+                                    status == "WAITING_FOR_APPROVAL" -> "Waiting for approval"
+                                    isDone && status == "FAILED" -> "Task failed"
+                                    isDone -> "Completed & verified"
+                                    stepCount > 0 -> "Executing plan ($stepCount steps)..."
+                                    else -> "Analyzing workspace & planning..."
+                                },
+                                lastActionBanner = when {
+                                    status == "WAITING_FOR_APPROVAL" -> "APPROVAL REQUIRED"
+                                    isDone -> "COMPLETED (${updatedTurn.latencyMs}ms)"
+                                    else -> "RUNNING · $stepCount steps"
+                                }
+                            )
+                        }
+
+                        if (approval != null && announcedApprovalId != approval.approvalId) {
+                            announcedApprovalId = approval.approvalId
+                            speakIfAllowed("Sir, Antigravity requires your approval for ${approval.actionType.lowercase().replace('_', ' ')}.")
+                        }
+
+                        if (isDone && status !in listOf("FAILED", "CANCELLED")) {
+                            // Speak concise Jarvis summary while showing actual Antigravity response in chat
+                            val jarvisBrief = AloneJarvisSynthesizer.summarize(goal = cleanGoal, rawOutput = displayText, isSuccess = true)
+                            speakIfAllowed(jarvisBrief)
+                        } else if (isDone && status == "FAILED") {
+                            speakIfAllowed("I encountered an issue, sir. The task did not complete successfully.")
+                        }
+                    }
+                }
+            } else {
+                val err = result.exceptionOrNull()?.message ?: "Failed to dispatch task"
+                withContext(Dispatchers.Main) {
+                    _uiState.update { state ->
+                        val failedTurn = initialAgentTurn.copy(
+                            content = "Could not reach Antigravity Cloud Bridge: $err",
+                            status  = com.alone.cloud.AntigravityTurnStatus.FAILED
+                        )
+                        state.copy(
+                            messages = state.messages.map { if (it.id == taskTurnId) failedTurn else it },
+                            errorText    = err,
+                            statusText   = "Error"
+                        )
+                    }
+                    speakIfAllowed("I apologize, sir, but I could not connect to the Antigravity bridge.")
+                }
+            }
+        }
+    }
+
+    fun rejectPendingPlan() {
+        val goal = _uiState.value.pendingPlanGoal ?: return
+        val cancelledTurn = AssistantChatTurn(
+            id = "task_agent_rejected_${System.currentTimeMillis()}",
+            role = "assistant",
+            content = "Plan rejected by user before execution.\n\n- **Skipped Task**: `$goal`",
+            modelName = _uiState.value.activeModelLabel,
+            actionLabel = "PLAN_REJECTED",
+            status = com.alone.cloud.AntigravityTurnStatus.FAILED,
+            latencyMs = 0L,
+            timestampMs = System.currentTimeMillis()
+        )
+        _uiState.update { state ->
+            state.copy(
+                phase = DigitalAssistantPhase.IDLE,
+                pendingPlanGoal = null,
+                pendingPlanSteps = emptyList(),
+                statusText = "Plan rejected",
+                lastActionBanner = "PLAN REJECTED",
+                messages = state.messages + cancelledTurn
+            )
+        }
+        speakIfAllowed("Understood, sir. Plan cancelled without executing.")
+    }
+
+    fun runPendingPlanWithAloneBrain() {
+        val goal = _uiState.value.pendingPlanGoal?.trim().orEmpty()
+        if (goal.isBlank()) return
+        _uiState.update {
+            it.copy(
+                pendingPlanGoal = null,
+                pendingPlanMarkdown = null,
+                pendingPlanSteps = emptyList(),
+                isGeneratingPlan = false,
+                activeProvider = AssistantConversationProvider.ALONE_BRAIN,
+                statusText = "Executing in Cloud (ALONE Brain)..."
+            )
+        }
+        submitQuery(goal)
+    }
+
+    fun openSavedConversation(item: AloneSavedConversation) {
+        val userTurn = AssistantChatTurn(
+            id = "user_hist_${item.id}",
+            role = "user",
+            content = item.taskInput,
+            modelName = "User Task",
+            timestampMs = item.timestampMs
+        )
+        val planTurn = item.planMarkdown?.let {
+            AssistantChatTurn(
+                id = "plan_hist_${item.id}",
+                role = "plan",
+                content = it,
+                modelName = "Execution Plan",
+                timestampMs = item.timestampMs + 1
+            )
+        }
+        val outputTurn = AssistantChatTurn(
+            id = "task_hist_${item.id}",
+            taskId = item.id,
+            role = "assistant",
+            content = item.finalSummary,
+            modelName = item.modelName,
+            status = if (item.status == "FAILED") com.alone.cloud.AntigravityTurnStatus.FAILED else com.alone.cloud.AntigravityTurnStatus.COMPLETED,
+            latencyMs = item.latencyMs,
+            timestampMs = item.timestampMs + 2
+        )
+        val pdfReport = item.pdfPath?.let { path ->
+            if (java.io.File(path).exists()) {
+                GeneratedPdfReport(
+                    filePath = path,
+                    fileName = item.pdfFileName ?: java.io.File(path).name,
+                    pageCount = item.pdfPageCount,
+                    createdAtMs = item.timestampMs
+                )
+            } else {
+                null
+            }
+        }
+        _uiState.update { state ->
+            state.copy(
+                phase = DigitalAssistantPhase.IDLE,
+                isGeneratingPlan = false,
+                pendingPlanGoal = null,
+                pendingPlanMarkdown = null,
+                pendingPlanSteps = emptyList(),
+                generatedPdfReport = pdfReport,
+                activeSavedConversationId = item.id,
+                primaryDisplayText = item.finalSummary,
+                isShowingAssistantReply = true,
+                statusText = "Loaded saved report",
+                messages = listOfNotNull(userTurn, planTurn, outputTurn)
+            )
+        }
+    }
+
+    fun deleteSavedConversation(id: String) {
+        if (id.startsWith("sb_")) {
+            scope.launch(Dispatchers.IO) {
+                cloudClient.deleteAloneChatMessage(id)
+            }
+        }
+        val remaining = docHistoryStore.delete(id)
+        _uiState.update { state ->
+            val wasActive = state.activeSavedConversationId == id ||
+                state.messages.any { it.taskId == id || it.id.endsWith(id) }
+            state.copy(
+                savedHistory = state.savedHistory.filterNot { it.id == id }.ifEmpty { remaining },
+                activeSavedConversationId = if (wasActive) null else state.activeSavedConversationId,
+                generatedPdfReport = if (wasActive) null else state.generatedPdfReport,
+                messages = if (wasActive) emptyList() else state.messages,
+                primaryDisplayText = if (wasActive) "" else state.primaryDisplayText
+            )
+        }
+    }
+
+    fun copySavedConversation(item: AloneSavedConversation) {
+        docHistoryStore.copyToClipboard(item)
+    }
+
+    fun shareSavedConversation(item: AloneSavedConversation) {
+        docHistoryStore.shareConversation(item)
+    }
+
+    fun copyActiveDocument() {
+        val state = _uiState.value
+        val prompt = state.messages.lastOrNull { it.role == "user" }?.content.orEmpty()
+        val output = state.messages.lastOrNull { it.role != "user" && it.role != "plan" }?.content ?: state.primaryDisplayText
+        val temp = AloneSavedConversation(
+            id = state.activeSavedConversationId ?: "active",
+            taskInput = prompt.ifBlank { "ALONE Output" },
+            planMarkdown = null,
+            finalSummary = AloneRichTextStyler.extractCleanFinalSummary(output),
+            pdfPath = state.generatedPdfReport?.filePath,
+            pdfFileName = state.generatedPdfReport?.fileName,
+            pdfPageCount = state.generatedPdfReport?.pageCount ?: 1,
+            modelName = state.activeModelLabel,
+            status = "COMPLETED",
+            latencyMs = 0L,
+            timestampMs = System.currentTimeMillis()
+        )
+        docHistoryStore.copyToClipboard(temp)
+    }
+
+    fun shareActiveDocument() {
+        val state = _uiState.value
+        val prompt = state.messages.lastOrNull { it.role == "user" }?.content.orEmpty()
+        val output = state.messages.lastOrNull { it.role != "user" && it.role != "plan" }?.content ?: state.primaryDisplayText
+        val temp = AloneSavedConversation(
+            id = state.activeSavedConversationId ?: "active",
+            taskInput = prompt.ifBlank { "ALONE Output" },
+            planMarkdown = null,
+            finalSummary = AloneRichTextStyler.extractCleanFinalSummary(output),
+            pdfPath = state.generatedPdfReport?.filePath,
+            pdfFileName = state.generatedPdfReport?.fileName,
+            pdfPageCount = state.generatedPdfReport?.pageCount ?: 1,
+            modelName = state.activeModelLabel,
+            status = "COMPLETED",
+            latencyMs = 0L,
+            timestampMs = System.currentTimeMillis()
+        )
+        docHistoryStore.shareConversation(temp)
+    }
+
+    fun deleteActiveDocument() {
+        val activeId = _uiState.value.activeSavedConversationId
+        if (!activeId.isNullOrBlank()) {
+            deleteSavedConversation(activeId)
+        } else {
+            _uiState.update {
+                it.copy(
+                    messages = emptyList(),
+                    generatedPdfReport = null,
+                    pendingPlanGoal = null,
+                    pendingPlanMarkdown = null,
+                    pendingPlanSteps = emptyList(),
+                    primaryDisplayText = ""
+                )
+            }
+        }
+    }
+
+    /**
+     * Called by AntigravityTaskCompletionWatcher when a background task finishes on macOS.
+     */
+    fun resolvePendingApproval(approved: Boolean) {
+        val apr = _uiState.value.pendingApproval ?: return
+        _uiState.update { it.copy(pendingApproval = null) }
+        scope.launch(Dispatchers.IO) {
+            val ok = cloudClient.resolveApproval(apr.taskId, apr.approvalId, approved)
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    speakIfAllowed(if (approved) "Approved, sir. Resuming execution." else "Rejected, sir. Task cancelled.")
+                } else {
+                    speakIfAllowed("I could not submit your approval decision, sir.")
+                }
+            }
+        }
+    }
+
+    fun cancelActiveTask() {
+        val tid = _uiState.value.activeTaskId ?: return
+        _uiState.update { it.copy(activeTaskId = null, pendingApproval = null, statusText = "Cancelling...") }
+        scope.launch(Dispatchers.IO) {
+            val ok = cloudClient.cancelTask(tid)
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    speakIfAllowed("Task cancelled, sir.")
+                }
+            }
+        }
+    }
+
+    fun onTaskCompletedInBackground(taskId: String, jarvisSummary: String, isSuccess: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                primaryDisplayText = jarvisSummary,
+                isShowingAssistantReply = true,
+                statusText = if (isSuccess) "Task Verified" else "Task Failed",
+                lastActionBanner = if (isSuccess) "BACKGROUND TASK COMPLETE" else "TASK FAILED"
+            )
+        }
+    }
+
+    /**
+     * Announces the 2-sentence executive Jarvis briefing for auto-activation.
+     */
+    fun announceJarvisSummary(summary: String) {
+        _uiState.update {
+            it.copy(
+                primaryDisplayText = summary,
+                isShowingAssistantReply = true,
+                statusText = "JARVIS Briefing",
+                lastActionBanner = "TASK STATUS VERIFIED"
+            )
+        }
+        speakIfAllowed(summary)
     }
 
     fun attachNavigationCallback(callback: ((String) -> Unit)?) {
@@ -420,6 +1281,38 @@ class AloneDigitalAssistantController private constructor(private val appContext
      * Submits a voice or typed chat query through the Trained Mistral Bridge,
      * streaming live text tokens onto the screen and executing any returned ALONE app actions.
      */
+    fun setActiveProvider(provider: AssistantConversationProvider) {
+        _uiState.update {
+            it.copy(
+                activeProvider = provider,
+                activeModelLabel = if (provider == AssistantConversationProvider.ANTIGRAVITY_AGENT) {
+                    "Google Antigravity agy v1.5.17 (ACP)"
+                } else {
+                    "ALONE Brain"
+                }
+            )
+        }
+    }
+
+    fun startNewAntigravityConversation() {
+        cancelActiveInferenceAndAudio()
+        currentChatSessionId = java.util.UUID.randomUUID().toString()
+        _uiState.update {
+            it.copy(
+                messages = emptyList(),
+                primaryDisplayText = "",
+                secondaryDisplayText = "",
+                activeTaskId = null,
+                pendingApproval = null,
+                isShowingAssistantReply = false,
+                activeConversationId = currentChatSessionId,
+                chatSessionNumber = it.chatSessionNumber + 1,
+                statusText = "Ready",
+                lastActionBanner = "NEW ACP SESSION"
+            )
+        }
+    }
+
     fun submitQuery(
         rawQuery: String,
         mode: String = "voice",
@@ -427,6 +1320,40 @@ class AloneDigitalAssistantController private constructor(private val appContext
     ) {
         val query = rawQuery.trim()
         if (query.isBlank()) return
+
+        // Verified Task & Feature Status Intelligence
+        val lower = query.lowercase()
+        if (lower.contains("task status") || lower.contains("feature status") || lower.contains("features status") || lower.contains("what is running")) {
+            val userTurn = AssistantChatTurn(role = "user", content = query, modelName = "User Query")
+            _uiState.update { it.copy(messages = it.messages + userTurn, phase = DigitalAssistantPhase.THINKING, statusText = "Checking live task records...") }
+            scope.launch(Dispatchers.IO) {
+                val report = cloudClient.fetchRecentTasksSummary()
+                val replyTurn = AssistantChatTurn(
+                    role = "assistant",
+                    content = report,
+                    modelName = "ALONE Task Intelligence",
+                    status = com.alone.cloud.AntigravityTurnStatus.COMPLETED
+                )
+                withContext(Dispatchers.Main) {
+                    _uiState.update {
+                        it.copy(
+                            messages = it.messages + replyTurn,
+                            primaryDisplayText = report,
+                            phase = DigitalAssistantPhase.IDLE,
+                            statusText = "Status Verified"
+                        )
+                    }
+                    speakIfAllowed(AloneJarvisSynthesizer.summarize(query, report, true))
+                }
+            }
+            return
+        }
+
+        // Route to Antigravity Agent when selected as provider (unless explicit brain mode)
+        if ((_uiState.value.activeProvider == AssistantConversationProvider.ANTIGRAVITY_AGENT && mode != "brain") || mode == "antigravity") {
+            dispatchAntigravityTask(query)
+            return
+        }
 
         cancelActiveInferenceAndAudio()
 

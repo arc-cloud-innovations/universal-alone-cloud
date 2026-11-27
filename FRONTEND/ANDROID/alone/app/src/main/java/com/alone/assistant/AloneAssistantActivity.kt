@@ -31,13 +31,16 @@ class AloneAssistantActivity : ComponentActivity() {
 
         val initialQuery = intent?.getStringExtra("QUERY")?.trim()
         val startExpanded = intent?.getBooleanExtra("START_EXPANDED_TERMINAL", false) ?: false
-        val autoListen = if (!initialQuery.isNullOrBlank() || startExpanded) false else (intent?.getBooleanExtra("AUTO_LISTEN", true) ?: true)
+        val autoSummary = intent?.getStringExtra("AUTO_ACTIVATED_SUMMARY")?.trim()
+        val autoListen = if (!initialQuery.isNullOrBlank() || startExpanded || !autoSummary.isNullOrBlank()) false else (intent?.getBooleanExtra("AUTO_LISTEN", true) ?: true)
 
         val assistantController = AloneDigitalAssistantController.getInstance(applicationContext)
-        if (startExpanded) {
+        if (startExpanded || !autoSummary.isNullOrBlank()) {
             assistantController.setChatOpen(true)
         }
-        if (!initialQuery.isNullOrBlank()) {
+        if (!autoSummary.isNullOrBlank()) {
+            assistantController.announceJarvisSummary(autoSummary)
+        } else if (!initialQuery.isNullOrBlank()) {
             assistantController.submitQuery(initialQuery)
         }
 
@@ -76,12 +79,17 @@ class AloneAssistantActivity : ComponentActivity() {
         setIntent(intent)
         val assistantController = AloneDigitalAssistantController.getInstance(applicationContext)
         val startExpanded = intent.getBooleanExtra("START_EXPANDED_TERMINAL", false)
-        if (startExpanded) {
+        val autoSummary = intent.getStringExtra("AUTO_ACTIVATED_SUMMARY")?.trim()
+        if (startExpanded || !autoSummary.isNullOrBlank()) {
             assistantController.setChatOpen(true)
         }
-        val query = intent.getStringExtra("QUERY")?.trim()
-        if (!query.isNullOrBlank()) {
-            assistantController.submitQuery(query)
+        if (!autoSummary.isNullOrBlank()) {
+            assistantController.announceJarvisSummary(autoSummary)
+        } else {
+            val query = intent.getStringExtra("QUERY")?.trim()
+            if (!query.isNullOrBlank()) {
+                assistantController.submitQuery(query)
+            }
         }
     }
 }

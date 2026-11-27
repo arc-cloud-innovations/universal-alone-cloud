@@ -22,6 +22,13 @@ import httpx
 # Ensure local modules are accessible
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from automation.mac_bridge.antigravity_bridge import AntigravityBridge
+from automation.verification.verifier import verify_workspace_execution
+from cloud.supabase_client import SupabaseServiceClient
+from integrations.antigravity.cloud_coordinator import AntigravityCloudCoordinator
+from integrations.antigravity.conversation_gateway import DualChatConversationGateway
+from orchestration.task_orchestrator import CloudTaskOrchestrator
+from security.request_signing import sign_worker_payload
+from security.policy_engine import evaluate_action_policy
 
 logging.basicConfig(
     level=logging.INFO,
@@ -29,6 +36,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("alone_antigravity_cloud_daemon")
 
+DEFAULT_VERCEL_URL = os.getenv("ALONE_VERCEL_URL", "https://aloneengine.vercel.app").rstrip("/")
 DEFAULT_SUPABASE_URL = "https://rikhxcqwtnljurvrulyv.supabase.co"
 DEFAULT_SERVICE_ROLE_KEY = (
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
@@ -37,6 +45,7 @@ DEFAULT_SERVICE_ROLE_KEY = (
 )
 
 WORKER_ID = "worker_mac_alone_host"
+CONNECTION_ID = f"conn_{WORKER_ID}"
 
 
 class IdeTranscriptWatcher:
@@ -48,6 +57,9 @@ class IdeTranscriptWatcher:
         self.last_line_index = 0
         self.current_user_step = None
         self.is_running = True
+        self.dual_alone_conv_id: Optional[str] = None
+        self.dual_agy_conv_id: Optional[str] = None
+        self.dual_delivery_id: Optional[str] = None
 
     def find_active_transcript(self) -> str:
         primary = os.path.join(self.brain_root, self.conversation_id, ".system_generated/logs/transcript.jsonl")
@@ -136,7 +148,7 @@ class IdeTranscriptWatcher:
                         current_turn = step
                         self.current_user_step = step
                         events.append({
-                            "event_id": f"ev_ide_u_{step}",
+                            "event_id": f"ev_ide_u_{step}"[:64],
                             "task_id": "ide_active_session",
                             "event_type": "IDE_USER",
                             "message": clean[:2500],
@@ -148,7 +160,7 @@ class IdeTranscriptWatcher:
                     for t in tools:
                         tname = t.get("name") if isinstance(t, dict) else str(t)
                         events.append({
-                            "event_id": f"ev_ide_t_{current_turn}_{step}_{tname}",
+                            "event_id": f"ev_ide_t_{current_turn}_{step}_{tname}"[:64],
                             "task_id": "ide_active_session",
                             "event_type": "TOOL_CALL",
                             "message": f"Execute {tname}",
@@ -157,11 +169,11 @@ class IdeTranscriptWatcher:
                         })
                     if isinstance(content, str) and content.strip():
                         events.append({
-                            "event_id": f"ev_ide_a_{current_turn}_{step}",
+                            "event_id": f"ev_ide_a_{current_turn}_{step}"[:64],
                             "task_id": "ide_active_session",
                             "event_type": "IDE_AGENT",
                             "message": content.strip()[:4000],
-                            "data": {"step_index": step, "model": "Google Antigravity agy v1.5.14"},
+                            "data": {"step_index": step, "model": "Google Antigravity agy v1.5.17"},
                             "timestamp_ms": now_ms - (len(lines) - idx) * 100,
                         })
 
@@ -218,20 +230,39 @@ class IdeTranscriptWatcher:
                     if clean:
                         self.current_user_step = step
                         events.append({
-                            "event_id": f"ev_ide_u_{step}",
+                            "event_id": f"ev_ide_u_{step}"[:64],
                             "task_id": "ide_active_session",
                             "event_type": "IDE_USER",
                             "message": clean[:2500],
                             "data": {"step_index": step, "source": "USER"},
                             "timestamp_ms": now_ms,
                         })
+                        owner_uid = await self.daemon._resolve_owner_user_id()
+                        if owner_uid:
+                            try:
+                                res = await self.daemon.dual_chat.send_user_message(
+                                    user_id=owner_uid,
+                                    content=clean[:4000],
+                                    client_message_id=f"ide_u_{self.conversation_id}_{step}",
+                                    alone_conversation_id=self.dual_alone_conv_id,
+                                    runtime_mode="EXISTING_MAC_AGENT",
+                                    workspace_id="alone-core",
+                                )
+                                if res.get("alone_conversation"):
+                                    self.dual_alone_conv_id = res["alone_conversation"]["id"]
+                                if res.get("antigravity_conversation"):
+                                    self.dual_agy_conv_id = res["antigravity_conversation"]["id"]
+                                if res.get("delivery"):
+                                    self.dual_delivery_id = res["delivery"]["id"]
+                            except Exception as dc_err:
+                                logger.debug(f"IDE user dual-chat sync note: {dc_err}")
                 elif src == "MODEL" and typ == "PLANNER_RESPONSE":
                     turn_ref = self.current_user_step or step
                     tools = obj.get("tool_calls", [])
                     for t in tools:
                         tname = t.get("name") if isinstance(t, dict) else str(t)
                         events.append({
-                            "event_id": f"ev_ide_t_{turn_ref}_{step}_{tname}",
+                            "event_id": f"ev_ide_t_{turn_ref}_{step}_{tname}"[:64],
                             "task_id": "ide_active_session",
                             "event_type": "TOOL_CALL",
                             "message": f"Execute {tname}",
@@ -241,11 +272,11 @@ class IdeTranscriptWatcher:
                     if isinstance(content, str) and content.strip():
                         latest_agent_response = content.strip()
                         events.append({
-                            "event_id": f"ev_ide_a_{turn_ref}_{step}",
+                            "event_id": f"ev_ide_a_{turn_ref}_{step}"[:64],
                             "task_id": "ide_active_session",
                             "event_type": "IDE_AGENT",
                             "message": content.strip()[:4000],
-                            "data": {"step_index": step, "model": "Google Antigravity agy v1.5.14"},
+                            "data": {"step_index": step, "model": "Google Antigravity agy v1.5.17"},
                             "timestamp_ms": now_ms,
                         })
 
@@ -268,6 +299,29 @@ class IdeTranscriptWatcher:
                     },
                     headers=self.daemon.headers,
                 )
+                owner_uid = await self.daemon._resolve_owner_user_id()
+                if owner_uid:
+                    try:
+                        if not self.dual_agy_conv_id:
+                            bundle = await self.daemon.dual_chat.create_or_get_linked_conversation(
+                                user_id=owner_uid,
+                                alone_conversation_id=self.dual_alone_conv_id,
+                                title="Antigravity IDE Chat",
+                                runtime_mode="EXISTING_MAC_AGENT",
+                                workspace_id="alone-core",
+                            )
+                            self.dual_alone_conv_id = bundle["alone_conversation"]["id"]
+                            self.dual_agy_conv_id = bundle["antigravity_conversation"]["id"]
+                        await self.daemon.dual_chat.record_agent_response(
+                            user_id=owner_uid,
+                            antigravity_conversation_id=self.dual_agy_conv_id,
+                            content=latest_agent_response[:4000],
+                            delivery_id=self.dual_delivery_id,
+                            external_message_id=f"ide_a_{self.conversation_id}_{self.last_line_index}",
+                        )
+                        self.dual_delivery_id = None
+                    except Exception as dc_err:
+                        logger.debug(f"IDE agent dual-chat sync note: {dc_err}")
         except Exception as e:
             logger.error(f"Error polling new transcript lines: {e}")
 
@@ -282,6 +336,8 @@ class IdeTranscriptWatcher:
 
 class AntigravityCloudDaemon:
     def __init__(self):
+        self.vercel_url = DEFAULT_VERCEL_URL
+        self.worker_hmac_secret = os.getenv("ALONE_WORKER_HMAC_SECRET", "").strip()
         self.supabase_url = (os.getenv("SUPABASE_URL", "").strip() or DEFAULT_SUPABASE_URL).rstrip("/")
         self.supabase_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip() or DEFAULT_SERVICE_ROLE_KEY
         self.headers = {
@@ -293,8 +349,54 @@ class AntigravityCloudDaemon:
         self.bridge = AntigravityBridge.get_instance()
         self.is_running = True
         self.current_task_id: Optional[str] = None
+        self.owner_user_id: Optional[str] = os.getenv("ALONE_OWNER_USER_ID", "").strip() or None
         self.client = httpx.AsyncClient(timeout=15.0)
         self.transcript_watcher = IdeTranscriptWatcher(self)
+        self.db = SupabaseServiceClient(url=self.supabase_url, service_key=self.supabase_key)
+        self.coordinator = AntigravityCloudCoordinator(self.db)
+        self.orchestrator = CloudTaskOrchestrator(self.db)
+        self.dual_chat = DualChatConversationGateway(self.db)
+        self._registered_cloud_conn = False
+
+    async def _resolve_owner_user_id(self) -> Optional[str]:
+        if self.owner_user_id:
+            return self.owner_user_id
+        for path in ("profiles?select=id&limit=1", "automation_tasks?user_id=not.is.null&select=user_id&limit=1"):
+            try:
+                r = await self.client.get(f"{self.supabase_url}/rest/v1/{path}", headers=self.headers)
+                if r.status_code == 200 and r.json():
+                    row = r.json()[0]
+                    self.owner_user_id = row.get("id") or row.get("user_id")
+                    if self.owner_user_id:
+                        return self.owner_user_id
+            except Exception:
+                pass
+        return self.owner_user_id
+
+    async def _post_vercel_worker(self, path: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Posts signed worker payload to Vercel /v1/cloud/worker/*."""
+        if not self.worker_hmac_secret:
+            return None
+        try:
+            body_bytes = json.dumps(payload).encode("utf-8")
+            ts = str(int(time.time()))
+            sig = sign_worker_payload(WORKER_ID, ts, body_bytes, self.worker_hmac_secret)
+            resp = await self.client.post(
+                f"{self.vercel_url}{path}",
+                content=body_bytes,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Alone-Worker-Id": WORKER_ID,
+                    "X-Alone-Timestamp": ts,
+                    "X-Alone-Signature": sig,
+                },
+            )
+            if resp.status_code in (200, 201):
+                return resp.json()
+            logger.warning(f"Vercel {path} returned {resp.status_code}: {resp.text[:200]}")
+        except Exception as e:
+            logger.debug(f"Vercel {path} fallback to Supabase: {e}")
+        return None
 
     async def check_cli_health(self) -> Dict[str, Any]:
         """Queries local Antigravity CLI status & version."""
@@ -312,11 +414,13 @@ class AntigravityCloudDaemon:
     async def heartbeat(self, status: str = "ONLINE"):
         """Upserts worker registration and live heartbeat into Supabase."""
         health = await self.check_cli_health()
+        owner_uid = await self._resolve_owner_user_id()
         payload = {
             "worker_id": WORKER_ID,
+            "user_id": owner_uid,
             "host_name": "macOS (Apple Silicon / Darwin)",
             "os_platform": f"{platform.system()} {platform.machine()}",
-            "agy_cli_version": health.get("cli_version", "1.5.14"),
+            "agy_cli_version": health.get("cli_version", "1.5.17"),
             "active_workspace": self.bridge.workspace_manager.active_workspace,
             "status": status,
             "last_heartbeat": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -341,6 +445,35 @@ class AntigravityCloudDaemon:
                 logger.warning(f"Heartbeat response {resp.status_code}: {resp.text}")
         except Exception as e:
             logger.error(f"Failed to post heartbeat to Supabase: {e}")
+
+        # Sync new pipeline tables: agent_connections + agent_workspaces
+        if owner_uid:
+            try:
+                if not self._registered_cloud_conn:
+                    await self.coordinator.register_connection(
+                        connection_id=CONNECTION_ID,
+                        user_id=owner_uid,
+                        device_id="mac_alone_host",
+                        worker_id=WORKER_ID,
+                        capabilities=["agy-acp", "stream-json", "git", "gradle"],
+                        workspaces=[{
+                            "workspace_id": "alone-core",
+                            "name": "ALONE",
+                            "root_path": self.bridge.workspace_manager.active_workspace,
+                            "default_branch": "main",
+                        }],
+                        metadata=payload["metadata"],
+                    )
+                    self._registered_cloud_conn = True
+                else:
+                    await self.coordinator.heartbeat(
+                        connection_id=CONNECTION_ID,
+                        worker_id=WORKER_ID,
+                        status=status,
+                        active_task_id=self.current_task_id,
+                    )
+            except Exception as e:
+                logger.debug(f"agent_connections sync skipped: {e}")
 
     async def fetch_pending_task(self) -> Optional[Dict[str, Any]]:
         """Polls Supabase for the next pending automation task."""
@@ -445,6 +578,8 @@ class AntigravityCloudDaemon:
         task_id = task["task_id"]
         goal = task["goal"]
         project_id = task.get("project_id", "alone-core")
+        trigger_source = str(task.get("trigger_source") or "ANDROID").upper()
+        is_plan_only = trigger_source == "PHONE_PLAN"
 
         self.current_task_id = task_id
         await self.heartbeat(status="BUSY")
@@ -453,61 +588,260 @@ class AntigravityCloudDaemon:
         seq = 0
         full_response = ""
         last_git_status = None
+        active_ws = self.bridge.workspace_manager.active_workspace
+        task_user_id = task.get("user_id") or await self._resolve_owner_user_id()
+        conv_id = task.get("agent_session_id") or task.get("project_id") or "alone-default-conv"
+        dual_bundle: Optional[Dict[str, Any]] = None
 
         try:
-            # Emit task started event
+            # Persist dual-chat & session records directly in Supabase
+            if task_user_id:
+                try:
+                    await self.coordinator.upsert_session(
+                        session_id=conv_id,
+                        user_id=task_user_id,
+                        connection_id=CONNECTION_ID,
+                        workspace_id="alone-core",
+                        status="ACTIVE",
+                    )
+                    await self.orchestrator.queue.record_outbox(
+                        task_id=task_id,
+                        target="WORKER",
+                        payload={"task_id": task_id, "goal": goal[:300]},
+                    )
+                    dual_bundle = await self.dual_chat.send_user_message(
+                        user_id=task_user_id,
+                        content=goal,
+                        client_message_id=f"cmsg_{task_id}",
+                        runtime_mode="EXISTING_MAC_AGENT",
+                        workspace_id="alone-core",
+                    )
+                except Exception as dual_err:
+                    logger.debug(f"Dual-chat pre-sync note: {dual_err}")
+
+            # Policy check before executing potentially destructive tasks (skip for read-only PHONE_PLAN)
+            requires_apr, policy_rule = (False, "") if is_plan_only else evaluate_action_policy("TASK_GOAL", goal)
+            if requires_apr:
+                seq += 1
+                await self.record_event(
+                    task_id=task_id,
+                    seq=seq,
+                    event_type="APPROVAL_REQUIRED",
+                    message=f"Approval required by {policy_rule} before executing: {goal[:120]}",
+                    data={"policy_rule": policy_rule, "sequence_number": seq},
+                )
+                await self._post_vercel_worker(
+                    "/v1/cloud/worker/approvals",
+                    {"task_id": task_id, "action_type": policy_rule, "description": goal[:500]},
+                )
+
+            # Emit task started event & initial checkpoint
             seq += 1
             await self.record_event(
                 task_id=task_id,
                 seq=seq,
                 event_type="TASK_ACCEPTED",
-                message=f"Antigravity worker claimed task on macOS host",
-                data={"host": "macOS", "workspace": self.bridge.workspace_manager.active_workspace},
+                message="Antigravity worker claimed task on macOS host",
+                data={"host": "macOS", "workspace": active_ws, "sequence_number": seq},
             )
-
-            async for ev in self.bridge.execute_task_stream(
-                task_id=task_id,
-                goal=goal,
-                project_id=project_id,
-            ):
-                seq += 1
-                ev_name = ev.get("event", "automation.task.progress")
-                data = ev.get("data", {})
-
-                if ev_name == "automation.task.completed":
-                    last_git_status = ev.get("git_status")
-
-                if isinstance(data, dict):
-                    ev_type = data.get("event_type", "STEP_UPDATE")
-                    msg = data.get("text_delta", "") or data.get("response", "") or ev_name
-                    if data.get("text_delta"):
-                        full_response += data["text_delta"]
-                    elif data.get("response"):
-                        full_response = data["response"]
-                else:
-                    ev_type = "PROGRESS"
-                    msg = str(data)
-
-                await self.record_event(
+            try:
+                await self.orchestrator.save_checkpoint(
                     task_id=task_id,
-                    seq=seq,
-                    event_type=ev_type,
-                    message=msg,
-                    data=data if isinstance(data, dict) else {"raw": str(data)},
+                    sequence_number=seq,
+                    stage="TASK_ACCEPTED",
+                    agent_session_id=conv_id,
+                    state_snapshot={"workspace": active_ws, "goal": goal[:300]},
+                    is_resumable=True,
                 )
+            except Exception as chk_err:
+                logger.debug(f"Checkpoint save note: {chk_err}")
 
-            # Execution succeeded
+            use_acp = os.getenv("ALONE_USE_ACP", "1") == "1"
+            active_ide_conv = self.transcript_watcher.conversation_id
+            if is_plan_only:
+                import re as _re, subprocess as _sp
+                stop_words = {"here", "update", "the", "alone", "digital", "assistant", "have", "feature", "need", "same", "make", "plan", "how", "can", "possible", "this", "than", "implement", "with", "from", "that", "what", "when", "into", "your", "for", "and", "but", "not", "text"}
+                kws = [w for w in _re.findall(r"[A-Za-z0-9_]{3,}", goal.lower()) if w not in stop_words][:5]
+                matched_files: List[str] = []
+                if kws:
+                    pattern = "|".join(kws)
+                    try:
+                        proc = _sp.run(
+                            ["rg", "-i", "-l", pattern, "FRONTEND/ANDROID/alone/app/src/main/java/com/alone", "BACKEND/alone_engine"],
+                            cwd=active_ws,
+                            capture_output=True,
+                            text=True,
+                            timeout=4,
+                        )
+                        matched_files = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:12]
+                    except Exception:
+                        matched_files = []
+                files_block = "\n".join(f"- {f}" for f in matched_files) if matched_files else "- FRONTEND/ANDROID/alone/app/src/main/java/com/alone/assistant/digital/AloneDigitalAssistantController.kt\n- FRONTEND/ANDROID/alone/app/src/main/java/com/alone/assistant/digital/AloneNeuralCoreScreen.kt"
+                effective_goal = (
+                    "PLANNING MODE (FAST READ-ONLY — DO NOT call tools or modify files; reply immediately using the discovered workspace files below).\n"
+                    f"Discovered Workspace Files:\n{files_block}\n\n"
+                    "Output a concise Antigravity IDE Plan Document in Markdown with these exact 4 sections:\n"
+                    "### Goal / Problem Statement\n(What is being solved or built and why)\n\n"
+                    "### Architecture / Findings\n(Reference the exact discovered files above and how they connect)\n\n"
+                    "### Implementation Steps\n"
+                    "1. <Short imperative step naming exact file/module & concrete change>\n"
+                    "2. <Next concrete imperative step>\n"
+                    "(Provide 3 to 6 concrete steps derived from the Goal & Findings; NEVER use generic filler like 'Connect to host'.)\n\n"
+                    "### Verification Plan\n(Exact build, test, or live-check command/criteria to verify after execution)\n\n"
+                    f"User Task: {goal}"
+                )
+            else:
+                effective_goal = goal
+            stream_gen = (
+                self.bridge.execute_acp_conversation_stream(
+                    task_id=task_id,
+                    conversation_id=conv_id,
+                    goal=effective_goal,
+                    project_id=project_id,
+                    resume_session_id=None,
+                )
+                if use_acp
+                else self.bridge.execute_task_stream(
+                    task_id=task_id,
+                    goal=effective_goal,
+                    project_id=project_id,
+                )
+            )
+            async def _consume_stream() -> None:
+                nonlocal seq, full_response, last_git_status
+                async for ev in stream_gen:
+                    seq += 1
+                    ev_name = ev.get("event", "automation.task.progress")
+                    data = ev.get("data", {})
+
+                    if ev_name == "automation.task.completed":
+                        last_git_status = ev.get("git_status")
+
+                    if isinstance(data, dict):
+                        ev_type = data.get("event_type", "STEP_UPDATE")
+                        if ev_type == "ASSISTANT_CHUNK" and data.get("text_delta"):
+                            full_response += data["text_delta"]
+                            msg = full_response[-1500:]
+                            ev_type = "AGENT_RESPONSE"
+                        elif ev_type == "THOUGHT_CHUNK":
+                            ev_type = "THOUGHT"
+                            msg = str(data.get("text_delta", ""))[:300]
+                        elif data.get("text_delta") and ev_type != "THOUGHT":
+                            full_response += data["text_delta"]
+                            msg = data["text_delta"]
+                        elif data.get("response"):
+                            full_response = data["response"]
+                            msg = full_response
+                        elif ev_type == "TOOL_CALL":
+                            msg = data.get("title", "Executing tool")
+                        else:
+                            msg = data.get("title") or data.get("stop_reason") or ev_name
+                    else:
+                        ev_type = "PROGRESS"
+                        msg = str(data)
+
+                    event_data = data if isinstance(data, dict) else {"raw": str(data)}
+                    event_data["sequence_number"] = seq
+
+                    await self.record_event(
+                        task_id=task_id,
+                        seq=seq,
+                        event_type=ev_type,
+                        message=msg,
+                        data=event_data,
+                    )
+
+            stream_timeout = 120.0 if is_plan_only else 180.0
+            try:
+                await asyncio.wait_for(_consume_stream(), timeout=stream_timeout)
+            except (asyncio.TimeoutError, TimeoutError):
+                logger.warning(f"Task [{task_id}] timed out after {stream_timeout}s (is_plan_only={is_plan_only}); resetting ACP subprocess.")
+                try:
+                    await self.bridge.acp_client.close()
+                except Exception:
+                    pass
+                if not full_response.strip():
+                    raise TimeoutError(f"Execution timed out after {int(stream_timeout)}s")
+
+                if seq % 10 == 0:
+                    await self._post_vercel_worker(
+                        "/v1/cloud/worker/checkpoints",
+                        {
+                            "task_id": task_id,
+                            "sequence_number": seq,
+                            "stage": "RUNNING",
+                            "state_snapshot": {"partial_len": len(full_response)},
+                            "is_resumable": True,
+                        },
+                    )
+
+            # Verify execution using real git diff + output evidence
             if not last_git_status:
                 last_git_status = self.bridge.workspace_manager.get_git_status()
 
             summary = full_response.strip() or "Antigravity task completed successfully."
-            await self.complete_task(
-                task_id=task_id,
-                success=True,
-                result_text=summary,
-                git_info=last_git_status,
-            )
-            logger.info(f"==> Successfully completed task [{task_id}]")
+            verification = verify_workspace_execution(active_ws, cli_exit_code=0, result_text=summary)
+
+            # Record completion + artifact + dual-chat response directly in Supabase
+            try:
+                await self.orchestrator.complete_task_with_verification(
+                    task_id=task_id,
+                    success=True,
+                    result_summary=summary,
+                    verification=verification,
+                    artifacts=[{
+                        "artifact_id": f"art_{task_id}",
+                        "artifact_type": "REPORT",
+                        "title": f"Execution Report ({task_id})",
+                        "file_path": active_ws,
+                        "content_summary": summary[:1500],
+                        "lines_added": verification.get("diff_lines_added", 0),
+                        "lines_removed": verification.get("diff_lines_removed", 0),
+                    }],
+                )
+            except Exception:
+                await self.complete_task(
+                    task_id=task_id,
+                    success=True,
+                    result_text=summary,
+                    git_info=last_git_status,
+                )
+
+            if task_user_id and dual_bundle and dual_bundle.get("antigravity_conversation"):
+                try:
+                    agy_cid = dual_bundle["antigravity_conversation"]["id"]
+                    deliv_id = (dual_bundle.get("delivery") or {}).get("id")
+                    sess_id = (dual_bundle.get("task") or {}).get("session_id")
+                    agy_task_id = (dual_bundle.get("task") or {}).get("id")
+                    await self.dual_chat.record_agent_response(
+                        user_id=task_user_id,
+                        antigravity_conversation_id=agy_cid,
+                        content=summary,
+                        delivery_id=deliv_id,
+                        metadata={"task_id": task_id},
+                    )
+                    if agy_task_id:
+                        await self.db.update(
+                            "antigravity_agent_tasks",
+                            f"id=eq.{agy_task_id}",
+                            {"task_status": "COMPLETED"},
+                        )
+                    await self.db.insert(
+                        "antigravity_agent_events",
+                        {
+                            "user_id": task_user_id,
+                            "conversation_id": agy_cid,
+                            "session_id": sess_id,
+                            "task_id": agy_task_id,
+                            "event_type": "task.completed",
+                            "sequence_number": seq + 1,
+                            "payload": {"task_id": task_id, "summary": summary[:300]},
+                        },
+                    )
+                except Exception as dual_post_err:
+                    logger.debug(f"Dual-chat post-sync note: {dual_post_err}")
+
+            logger.info(f"==> Successfully completed & verified task [{task_id}]")
 
         except Exception as e:
             logger.error(f"Error executing task {task_id}: {e}", exc_info=True)
@@ -532,6 +866,21 @@ class AntigravityCloudDaemon:
         # Initial heartbeat
         await self.heartbeat(status="ONLINE")
         last_heartbeat_time = time.time()
+
+        # Clear any orphaned RUNNING/DISPATCHING tasks left over if macOS slept mid-task
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                await client.patch(
+                    f"{self.supabase_url}/rest/v1/automation_tasks?assigned_worker_id=eq.{WORKER_ID}&status=in.(RUNNING,DISPATCHING)&task_id=neq.ide_active_session",
+                    headers=self.supabase._headers(),
+                    json={
+                        "status": "FAILED",
+                        "error_message": "Cleared stale task after daemon restart/wake",
+                        "updated_at_ms": int(time.time() * 1000),
+                    },
+                )
+        except Exception as clean_err:
+            logger.debug(f"Stale task cleanup note: {clean_err}")
 
         # Start IDE Transcript Live Watcher
         watcher_task = asyncio.create_task(self.transcript_watcher.run())

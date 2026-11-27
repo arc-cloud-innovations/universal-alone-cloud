@@ -1,5 +1,7 @@
 package com.alone.integrations.github
 
+import kotlinx.coroutines.launch
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -148,6 +150,13 @@ class GitHubAuthorizationManager private constructor(private val context: Contex
         }
         if (installationIdStr != null) {
             Log.d(TAG, "Successfully processed installation callback deep link: installation_id=$installationIdStr")
+            val instId = installationIdStr.toLongOrNull()
+            if (instId != null) {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    api.saveInstallationToSupabase(instId)
+                    refreshStatus()
+                }
+            }
             return true
         }
         return false
@@ -185,5 +194,22 @@ class GitHubAuthorizationManager private constructor(private val context: Contex
     suspend fun ingestUserRAG(title: String, content: String, category: String = "USER_DATA", explicitUid: String? = null): Result<Boolean> {
         val uid = explicitUid ?: authManager.currentUserState.value?.id
         return api.ingestUserRAG(title, content, category, explicitUid = uid)
+    }
+
+    /**
+     * Authenticates a separate GitHub account via Personal Access Token, saves it to Supabase
+     * `github_connections`, syncs repositories to `github_repositories`, and refreshes status.
+     */
+    suspend fun connectWithToken(pat: String): Result<Boolean> {
+        _isLoading.value = true
+        _errorMessage.value = null
+        val res = api.connectGitHubWithToken(pat)
+        if (res.isSuccess) {
+            refreshStatus()
+        } else {
+            _errorMessage.value = res.exceptionOrNull()?.message ?: "Failed to connect GitHub account"
+            _isLoading.value = false
+        }
+        return res
     }
 }

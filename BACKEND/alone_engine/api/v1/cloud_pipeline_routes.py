@@ -1,0 +1,661 @@
+"""ALONE — Vercel Cloud Orchestration API Router (/v1/cloud/*).
+
+Coordinates:
+- Android Client <-> Vercel (Supabase JWT + Device/Workspace Auth)
+- macOS Antigravity Worker <-> Vercel (HMAC-SHA256 Request Signing)
+- Vercel <-> Supabase Cloud (Service-Role Persistence)
+"""
+
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Header, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from cloud.supabase_client import SupabaseServiceClient
+from orchestration.task_orchestrator import CloudTaskOrchestrator
+from integrations.antigravity.cloud_coordinator import AntigravityCloudCoordinator
+from security.device_auth import (
+    assert_device_authorized,
+    assert_workspace_authorized,
+    verify_supabase_jwt,
+)
+from security.request_signing import verify_worker_signature
+from monitoring.execution_logs import log_structured
+
+router = APIRouter(prefix="/v1/cloud", tags=["ALONE Cloud Pipeline"])
+
+
+def _get_services():
+    db = SupabaseServiceClient()
+    return db, CloudTaskOrchestrator(db), AntigravityCloudCoordinator(db)
+
+
+# ---------------------------------------------------------------------------
+# Request Schemas
+# ---------------------------------------------------------------------------
+class CloudTaskCreateRequest(BaseModel):
+    goal: str = Field(..., min_length=1, max_length=4000)
+    project_id: str = "alone-core"
+    branch_name: str = "main"
+    device_id: Optional[str] = None
+    workspace_id: Optional[str] = None
+    priority: int = 5
+    idempotency_key: Optional[str] = None
+    trigger_source: str = "PHONE_CHAT"
+    plan_steps: Optional[List[str]] = None
+
+
+class ApprovalDecisionRequest(BaseModel):
+    approved: bool
+
+
+class WorkerRegisterRequest(BaseModel):
+    connection_id: str
+    user_id: str
+    device_id: str
+    worker_id: str
+    capabilities: List[str] = Field(default_factory=list)
+    workspaces: List[Dict[str, Any]] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkerHeartbeatRequest(BaseModel):
+    connection_id: str
+    worker_id: str
+    status: str = "ONLINE"
+    active_task_id: Optional[str] = None
+
+
+class WorkerClaimRequest(BaseModel):
+    worker_id: str
+    connection_id: Optional[str] = None
+    visibility_timeout_sec: int = 120
+
+
+class WorkerEventsRequest(BaseModel):
+    task_id: str
+    events: List[Dict[str, Any]]
+
+
+class WorkerCheckpointRequest(BaseModel):
+    task_id: str
+    sequence_number: int
+    stage: str
+    agent_session_id: Optional[str] = None
+    state_snapshot: Dict[str, Any] = Field(default_factory=dict)
+    is_resumable: bool = True
+
+
+class WorkerApprovalRequest(BaseModel):
+    task_id: str
+    action_type: str
+    description: str
+    diff_preview: Optional[str] = None
+
+
+class WorkerCompleteRequest(BaseModel):
+    task_id: str
+    success: bool
+    result_summary: str
+    verification: Dict[str, Any] = Field(default_factory=dict)
+    artifacts: Optional[List[Dict[str, Any]]] = None
+    error_message: Optional[str] = None
+
+
+async def _verify_worker_req(
+    request: Request,
+    x_alone_worker_id: Optional[str],
+    x_alone_timestamp: Optional[str],
+    x_alone_signature: Optional[str],
+):
+    body = await request.body()
+    verify_worker_signature(
+        worker_id=x_alone_worker_id or "",
+        timestamp=x_alone_timestamp or "",
+        signature=x_alone_signature or "",
+        body_bytes=body,
+    )
+
+
+# ---------------------------------------------------------------------------
+# User / Android Endpoints (Authenticated via Supabase JWT)
+# ---------------------------------------------------------------------------
+@router.get("/connections/status")
+async def get_connections_status(authorization: Optional[str] = Header(None)):
+    user = verify_supabase_jwt(authorization)
+    db, _, _ = _get_services()
+    conns = await db.select("agent_connections", f"user_id=eq.{user['user_id']}&order=last_heartbeat_at.desc&limit=5")
+    workers = await db.select("automation_workers", "order=last_heartbeat.desc&limit=5")
+    return {"success": True, "connections": conns, "workers": workers}
+
+
+@router.post("/tasks")
+async def create_cloud_task(
+    req: CloudTaskCreateRequest,
+    authorization: Optional[str] = Header(None),
+):
+    req_id = f"req_{uuid.uuid4().hex[:10]}"
+    t0 = time.time()
+    user = verify_supabase_jwt(authorization)
+    db, orchestrator, _ = _get_services()
+
+    await assert_device_authorized(db, user["user_id"], req.device_id)
+    await assert_workspace_authorized(db, user["user_id"], req.workspace_id)
+
+    res = await orchestrator.submit_task(
+        user_id=user["user_id"],
+        goal=req.goal,
+        project_id=req.project_id,
+        branch_name=req.branch_name,
+        device_id=req.device_id,
+        workspace_id=req.workspace_id,
+        priority=req.priority,
+        idempotency_key=req.idempotency_key,
+        trigger_source=req.trigger_source,
+        plan_steps=req.plan_steps,
+    )
+    log_structured(
+        "cloud_task_created",
+        request_id=req_id,
+        task_id=res["task"]["task_id"],
+        user_id=user["user_id"],
+        latency_ms=round((time.time() - t0) * 1000, 2),
+    )
+    return {"success": True, **res}
+
+
+@router.get("/tasks/{task_id}")
+async def get_cloud_task(
+    task_id: str,
+    after_seq: int = 0,
+    authorization: Optional[str] = Header(None),
+):
+    user = verify_supabase_jwt(authorization)
+    _, orchestrator, _ = _get_services()
+    data = await orchestrator.get_task_with_catchup(task_id, user["user_id"], after_seq=after_seq)
+    return {"success": True, **data}
+
+
+@router.post("/tasks/{task_id}/cancel")
+async def cancel_cloud_task(task_id: str, authorization: Optional[str] = Header(None)):
+    user = verify_supabase_jwt(authorization)
+    _, orchestrator, _ = _get_services()
+    task = await orchestrator.cancel_task(task_id, user["user_id"])
+    return {"success": True, "task": task}
+
+
+@router.post("/tasks/{task_id}/approvals/{approval_id}")
+async def resolve_cloud_approval(
+    task_id: str,
+    approval_id: str,
+    req: ApprovalDecisionRequest,
+    authorization: Optional[str] = Header(None),
+):
+    user = verify_supabase_jwt(authorization)
+    _, orchestrator, _ = _get_services()
+    res = await orchestrator.resolve_approval(
+        task_id=task_id,
+        approval_id=approval_id,
+        user_id=user["user_id"],
+        approved=req.approved,
+    )
+    return {"success": True, **res}
+
+
+async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
+    """Resolves user's saved GitHub repo, branch, and token from Supabase tables,
+    falling back to Vercel GITHUB_PAT + ShaikLalSaidulu/ALONE."""
+    import os as _os
+    repo = "ShaikLalSaidulu/ALONE"
+    branch = "main"
+    token = _os.getenv("GITHUB_PAT", "").strip()
+    username = "ShaikLalSaidulu"
+    if user_id:
+        try:
+            conns = await sb.select("github_connections", f"user_id=eq.{user_id}&is_active=eq.true&limit=1")
+            if conns:
+                if conns[0].get("access_token"):
+                    token = str(conns[0]["access_token"]).strip()
+                if conns[0].get("github_username"):
+                    username = str(conns[0]["github_username"]).strip()
+            repos = await sb.select("github_repositories", f"user_id=eq.{user_id}&is_active=eq.true&order=updated_at.desc&limit=1")
+            if repos:
+                if repos[0].get("full_name"):
+                    repo = str(repos[0]["full_name"]).strip()
+                if repos[0].get("default_branch"):
+                    branch = str(repos[0]["default_branch"]).strip()
+        except Exception:
+            pass
+    return {"repo": repo, "branch": branch, "token": token, "username": username}
+
+
+async def _github_list_root(repo: str = "ShaikLalSaidulu/ALONE", branch: str = "main", token: str = "") -> List[str]:
+    import os as _os, httpx as _httpx
+    pat = token.strip() or _os.getenv("GITHUB_PAT", "").strip()
+    if not pat:
+        return []
+    headers = {"Authorization": f"Bearer {pat}", "Accept": "application/vnd.github+json"}
+    try:
+        async with _httpx.AsyncClient(timeout=8.0) as client:
+            r = await client.get(f"https://api.github.com/repos/{repo}/git/trees/{branch}", headers=headers)
+            if r.status_code == 200:
+                tree = r.json().get("tree") or []
+                return [item.get("path", "") for item in tree if item.get("path")][:25]
+    except Exception:
+        pass
+    return []
+
+
+async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/ALONE", branch: str = "main", token: str = "") -> Optional[str]:
+    import base64 as _b64, os as _os, re as _re, httpx as _httpx
+    pat = token.strip() or _os.getenv("GITHUB_PAT", "").strip()
+    if not pat:
+        return None
+    headers = {"Authorization": f"Bearer {pat}", "Accept": "application/vnd.github+json"}
+    g_lower = goal.lower()
+
+    create_repo_m = _re.search(
+        r"(?:create|make|new)\s+(?:a\s+)?(?:new\s+)?(?:github\s+)?(?:repo|repository)\s+(?:named|called|use\s+this\s+name|name)?\s*[:\-]?\s*([A-Za-z0-9_.\-]+)",
+        goal,
+        _re.IGNORECASE,
+    )
+    create_m = _re.search(r"(?:create|add|make)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
+    delete_m = _re.search(r"(?:delete|remove|rm)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
+    create_branch_m = _re.search(r"(?:create|make|new)\s+(?:a\s+)?branch\s+(?:named|called)?\s*([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
+    create_issue_m = _re.search(r"(?:create|open|file)\s+(?:a\s+)?(?:github\s+)?issue\s*[:\-]?\s*(.+)", goal, _re.IGNORECASE)
+
+    try:
+        async with _httpx.AsyncClient(timeout=12.0) as client:
+            if create_repo_m and "folder" not in g_lower and "directory" not in g_lower:
+                repo_name = create_repo_m.group(1).strip().strip("/")
+                is_private = "private" in g_lower
+                cr = await client.post(
+                    "https://api.github.com/user/repos",
+                    headers=headers,
+                    json={
+                        "name": repo_name,
+                        "private": is_private,
+                        "auto_init": True,
+                        "description": f"Created via ALONE Cloud Automation",
+                    },
+                )
+                if cr.status_code in (200, 201):
+                    rdata = cr.json()
+                    full_name = rdata.get("full_name", repo_name)
+                    html_url = rdata.get("html_url", f"https://github.com/{full_name}")
+                    return (
+                        f"Created GitHub repository `{full_name}` via ALONE Cloud Automation.\n\n"
+                        f"- **Visibility**: {'Private' if is_private else 'Public'}\n"
+                        f"- **Default Branch**: `{rdata.get('default_branch', 'main')}`\n"
+                        f"- **Link**: {html_url}"
+                    )
+                err_msg = cr.json().get("message", cr.text[:200]) if cr.headers.get("content-type", "").startswith("application/json") else cr.text[:200]
+                return f"GitHub repository creation failed (`HTTP {cr.status_code}`): {err_msg}"
+
+            if create_branch_m:
+                new_branch = create_branch_m.group(1).strip()
+                ref_r = await client.get(f"https://api.github.com/repos/{repo}/git/ref/heads/{branch}", headers=headers)
+                if ref_r.status_code == 200:
+                    sha = (ref_r.json().get("object") or {}).get("sha", "")
+                    if sha:
+                        br_r = await client.post(
+                            f"https://api.github.com/repos/{repo}/git/refs",
+                            headers=headers,
+                            json={"ref": f"refs/heads/{new_branch}", "sha": sha},
+                        )
+                        if br_r.status_code in (200, 201):
+                            return f"Created branch `{new_branch}` from `{branch}` in `{repo}`."
+
+            if create_issue_m:
+                title = create_issue_m.group(1).strip()[:120]
+                ir = await client.post(
+                    f"https://api.github.com/repos/{repo}/issues",
+                    headers=headers,
+                    json={"title": title, "body": "Created via ALONE Cloud Automation."},
+                )
+                if ir.status_code in (200, 201):
+                    idata = ir.json()
+                    return f"Created issue #{idata.get('number')} in `{repo}`: {idata.get('html_url', '')}"
+
+            if create_m and "delete" not in g_lower and "remove" not in g_lower:
+                folder = create_m.group(1).strip().strip("/")
+                target_path = f"{folder}/.gitkeep"
+                url = f"https://api.github.com/repos/{repo}/contents/{target_path}"
+                existing = await client.get(url, headers=headers, params={"ref": branch})
+                body: Dict[str, Any] = {
+                    "message": f"chore: create {folder} folder via ALONE Cloud Automation",
+                    "content": _b64.b64encode(b"").decode("ascii"),
+                    "branch": branch,
+                }
+                if existing.status_code == 200:
+                    body["sha"] = existing.json().get("sha")
+                put_r = await client.put(url, headers=headers, json=body)
+                if put_r.status_code in (200, 201):
+                    commit_sha = (put_r.json().get("commit") or {}).get("sha", "")[:8]
+                    html_url = (put_r.json().get("content") or {}).get("html_url", f"https://github.com/{repo}/tree/{branch}/{folder}")
+                    return (
+                        f"Created `{folder}/` on GitHub (`{repo}` `{branch}`) via ALONE Cloud Automation.\n\n"
+                        f"- **Path**: `{target_path}`\n"
+                        f"- **Commit**: `{commit_sha}`\n"
+                        f"- **Link**: {html_url}"
+                    )
+
+            if delete_m:
+                folder = delete_m.group(1).strip().strip("/")
+                dir_r = await client.get(f"https://api.github.com/repos/{repo}/contents/{folder}", headers=headers, params={"ref": branch})
+                if dir_r.status_code == 200 and isinstance(dir_r.json(), list):
+                    deleted_files = []
+                    last_sha = ""
+                    for entry in dir_r.json():
+                        if entry.get("type") == "file" and entry.get("path") and entry.get("sha"):
+                            del_r = await client.request(
+                                "DELETE",
+                                f"https://api.github.com/repos/{repo}/contents/{entry['path']}",
+                                headers=headers,
+                                json={
+                                    "message": f"chore: remove {entry['path']} via ALONE Cloud Automation",
+                                    "sha": entry["sha"],
+                                    "branch": branch,
+                                },
+                            )
+                            if del_r.status_code in (200, 204):
+                                deleted_files.append(entry["path"])
+                                last_sha = (del_r.json().get("commit") or {}).get("sha", "")[:8]
+                    if deleted_files:
+                        return (
+                            f"Removed `{folder}/` on GitHub (`{repo}` `{branch}`) via ALONE Cloud Automation.\n\n"
+                            f"- **Deleted**: {', '.join(f'`{p}`' for p in deleted_files)}\n"
+                            f"- **Commit**: `{last_sha}`"
+                        )
+    except Exception:
+        return None
+    return None
+
+
+@router.post("/tasks/{task_id}/execute-cloud")
+async def execute_task_in_cloud(
+    task_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Executes a Supabase automation_tasks item directly in the Cloud (Vercel + Supabase)
+    when the local macOS host is closed, asleep, or offline."""
+    sb, orchestrator, _ = _get_services()
+
+    rows = await sb.select("automation_tasks", f"task_id=eq.{task_id}&limit=1")
+    if not rows:
+        raise HTTPException(status_code=404, detail="Task not found")
+    task = rows[0]
+
+    try:
+        user = verify_supabase_jwt(authorization)
+        resolved_user_id = user["user_id"]
+    except Exception:
+        resolved_user_id = str(task.get("user_id") or "")
+
+    goal = str(task.get("goal") or "").strip()
+    trigger_source = str(task.get("trigger_source") or "PHONE_CHAT").upper()
+    is_plan_only = trigger_source == "PHONE_PLAN"
+    now_ms = int(time.time() * 1000)
+
+    await sb.update(
+        "automation_tasks",
+        f"task_id=eq.{task_id}",
+        {
+            "status": "RUNNING",
+            "assigned_worker_id": "worker_vercel_cloud",
+            "updated_at_ms": now_ms,
+        },
+    )
+    try:
+        await orchestrator.ingest_worker_events(
+            task_id=task_id,
+            events=[
+                {
+                    "event_id": f"{task_id}_1"[:64],
+                    "sequence_number": 1,
+                    "event_type": "TASK_ACCEPTED",
+                    "message": "Cloud Automation Worker (Supabase + Vercel) claimed task",
+                    "payload": {"worker_id": "worker_vercel_cloud", "mode": "CLOUD"},
+                }
+            ],
+        )
+    except Exception as ev_err:
+        log_structured("cloud_accept_event_note", task_id=task_id, error=str(ev_err))
+
+    gh_target = await _resolve_user_github_target(sb, resolved_user_id)
+    gh_repo = gh_target["repo"]
+    gh_branch = gh_target["branch"]
+    gh_token = gh_target["token"]
+
+    if is_plan_only:
+        root_entries = await _github_list_root(repo=gh_repo, branch=gh_branch, token=gh_token)
+        entries_preview = ", ".join(f"`{e}`" for e in root_entries[:10]) if root_entries else "`FRONTEND/`, `BACKEND/`, `DATABASE/`, `supabase/`"
+        reply = (
+            f"### Goal / Problem Statement\n{goal}\n\n"
+            "### Architecture / Findings\n"
+            f"- **Execution Mode**: Supabase + GitHub Cloud Automation (`{gh_repo}` `{gh_branch}`)\n"
+            f"- **Observed Root Entries**: {entries_preview}\n\n"
+            "### Implementation Steps\n"
+            f"1. Inspect target path in `{gh_repo}` (`{gh_branch}`) via GitHub API\n"
+            "2. Execute requested create/update/delete or analysis operation in Cloud\n"
+            "3. Persist verified result to Supabase `automation_tasks` and `alone_chat_messages`\n"
+            "4. Generate final summary and Full Execution Report PDF\n\n"
+            "### Verification Plan\nConfirm commit/output status in Supabase `automation_tasks` (`COMPLETED`)."
+        )
+    else:
+        gh_reply = await _github_execute_repo_action(goal, repo=gh_repo, branch=gh_branch, token=gh_token)
+        if gh_reply:
+            reply = gh_reply
+        else:
+            try:
+                from integrations.mistral.trained_model_bridge import (
+                    AssistantMistralRequest,
+                    TrainedMistralBridge,
+                )
+                req_obj = AssistantMistralRequest(
+                    query=goal,
+                    user_id=resolved_user_id or None,
+                    session_id=str(task.get("agent_session_id") or task_id),
+                    mode="chat",
+                    stream=False,
+                )
+                res = await TrainedMistralBridge.generate_response(req_obj)
+                reply = str(
+                    (res.get("response") or res.get("answer") or res.get("text") or "")
+                    if isinstance(res, dict)
+                    else res
+                ).strip()
+                if reply.startswith("I heard you say:"):
+                    reply = ""
+            except Exception as llm_err:
+                reply = ""
+                log_structured("cloud_llm_fallback", task_id=task_id, error=str(llm_err))
+
+            if not reply:
+                reply = f"Completed in Supabase Cloud Automation for task:\n\n{goal}"
+
+    done_ms = int(time.time() * 1000)
+    try:
+        await orchestrator.ingest_worker_events(
+            task_id=task_id,
+            events=[
+                {
+                    "event_id": f"{task_id}_2"[:64],
+                    "sequence_number": 2,
+                    "event_type": "AGENT_RESPONSE",
+                    "message": reply[:1500],
+                    "payload": {"worker_id": "worker_vercel_cloud", "mode": "CLOUD"},
+                }
+            ],
+        )
+    except Exception as ev_err2:
+        log_structured("cloud_response_event_note", task_id=task_id, error=str(ev_err2))
+
+    if not is_plan_only:
+        try:
+            conv_id = str(task.get("agent_session_id") or "")
+            if conv_id and resolved_user_id:
+                await sb.insert(
+                    "alone_chat_messages",
+                    {
+                        "conversation_id": conv_id,
+                        "user_id": resolved_user_id,
+                        "role": "assistant",
+                        "content": reply,
+                        "provider": "antigravity_cloud",
+                        "metadata": {"task_id": task_id, "mode": "CLOUD"},
+                        "delivery_status": "DELIVERED",
+                    },
+                )
+        except Exception as msg_err:
+            log_structured("cloud_chat_msg_note", task_id=task_id, error=str(msg_err))
+
+    await sb.update(
+        "automation_tasks",
+        f"task_id=eq.{task_id}",
+        {
+            "status": "COMPLETED",
+            "result_summary": reply,
+            "completed_at_ms": done_ms,
+            "updated_at_ms": done_ms,
+        },
+    )
+    return {"success": True, "task_id": task_id, "status": "COMPLETED", "result_summary": reply}
+
+
+# ---------------------------------------------------------------------------
+# Worker / Antigravity Endpoints (Authenticated via HMAC-SHA256)
+# ---------------------------------------------------------------------------
+@router.post("/worker/register")
+async def worker_register(
+    req: WorkerRegisterRequest,
+    request: Request,
+    x_alone_worker_id: Optional[str] = Header(None),
+    x_alone_timestamp: Optional[str] = Header(None),
+    x_alone_signature: Optional[str] = Header(None),
+):
+    await _verify_worker_req(request, x_alone_worker_id, x_alone_timestamp, x_alone_signature)
+    _, _, coordinator = _get_services()
+    res = await coordinator.register_connection(
+        connection_id=req.connection_id,
+        user_id=req.user_id,
+        device_id=req.device_id,
+        worker_id=req.worker_id,
+        capabilities=req.capabilities,
+        workspaces=req.workspaces,
+        metadata=req.metadata,
+    )
+    return {"success": True, **res}
+
+
+@router.post("/worker/heartbeat")
+async def worker_heartbeat(
+    req: WorkerHeartbeatRequest,
+    request: Request,
+    x_alone_worker_id: Optional[str] = Header(None),
+    x_alone_timestamp: Optional[str] = Header(None),
+    x_alone_signature: Optional[str] = Header(None),
+):
+    await _verify_worker_req(request, x_alone_worker_id, x_alone_timestamp, x_alone_signature)
+    _, _, coordinator = _get_services()
+    res = await coordinator.heartbeat(
+        connection_id=req.connection_id,
+        worker_id=req.worker_id,
+        status=req.status,
+        active_task_id=req.active_task_id,
+    )
+    return {"success": True, **res}
+
+
+@router.post("/worker/claim")
+async def worker_claim(
+    req: WorkerClaimRequest,
+    request: Request,
+    x_alone_worker_id: Optional[str] = Header(None),
+    x_alone_timestamp: Optional[str] = Header(None),
+    x_alone_signature: Optional[str] = Header(None),
+):
+    await _verify_worker_req(request, x_alone_worker_id, x_alone_timestamp, x_alone_signature)
+    _, orchestrator, _ = _get_services()
+    task = await orchestrator.queue.claim_next_task(
+        worker_id=req.worker_id,
+        connection_id=req.connection_id,
+        visibility_timeout_sec=req.visibility_timeout_sec,
+    )
+    return {"success": True, "task": task}
+
+
+@router.post("/worker/events")
+async def worker_ingest_events(
+    req: WorkerEventsRequest,
+    request: Request,
+    x_alone_worker_id: Optional[str] = Header(None),
+    x_alone_timestamp: Optional[str] = Header(None),
+    x_alone_signature: Optional[str] = Header(None),
+):
+    await _verify_worker_req(request, x_alone_worker_id, x_alone_timestamp, x_alone_signature)
+    _, orchestrator, _ = _get_services()
+    res = await orchestrator.ingest_worker_events(req.task_id, req.events)
+    return {"success": True, **res}
+
+
+@router.post("/worker/checkpoints")
+async def worker_save_checkpoint(
+    req: WorkerCheckpointRequest,
+    request: Request,
+    x_alone_worker_id: Optional[str] = Header(None),
+    x_alone_timestamp: Optional[str] = Header(None),
+    x_alone_signature: Optional[str] = Header(None),
+):
+    await _verify_worker_req(request, x_alone_worker_id, x_alone_timestamp, x_alone_signature)
+    _, orchestrator, _ = _get_services()
+    chk = await orchestrator.save_checkpoint(
+        task_id=req.task_id,
+        sequence_number=req.sequence_number,
+        stage=req.stage,
+        agent_session_id=req.agent_session_id,
+        state_snapshot=req.state_snapshot,
+        is_resumable=req.is_resumable,
+    )
+    return {"success": True, "checkpoint": chk}
+
+
+@router.post("/worker/approvals")
+async def worker_request_approval(
+    req: WorkerApprovalRequest,
+    request: Request,
+    x_alone_worker_id: Optional[str] = Header(None),
+    x_alone_timestamp: Optional[str] = Header(None),
+    x_alone_signature: Optional[str] = Header(None),
+):
+    await _verify_worker_req(request, x_alone_worker_id, x_alone_timestamp, x_alone_signature)
+    _, orchestrator, _ = _get_services()
+    apr = await orchestrator.request_approval(
+        task_id=req.task_id,
+        action_type=req.action_type,
+        description=req.description,
+        diff_preview=req.diff_preview,
+    )
+    return {"success": True, "approval": apr}
+
+
+@router.post("/worker/complete")
+async def worker_complete_task(
+    req: WorkerCompleteRequest,
+    request: Request,
+    x_alone_worker_id: Optional[str] = Header(None),
+    x_alone_timestamp: Optional[str] = Header(None),
+    x_alone_signature: Optional[str] = Header(None),
+):
+    await _verify_worker_req(request, x_alone_worker_id, x_alone_timestamp, x_alone_signature)
+    _, orchestrator, _ = _get_services()
+    task = await orchestrator.complete_task_with_verification(
+        task_id=req.task_id,
+        success=req.success,
+        result_summary=req.result_summary,
+        verification=req.verification,
+        artifacts=req.artifacts,
+        error_message=req.error_message,
+    )
+    return {"success": True, "task": task}

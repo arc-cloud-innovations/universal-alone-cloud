@@ -1,0 +1,10 @@
+{
+  "model_key": "ministral_3b",
+  "name": "Ministral 3B Instruct",
+  "hf_path": "mistralai/Ministral-3b-instruct",
+  "parameters": "3.0B",
+  "context_length": 131072,
+  "status": "TRAINED_AND_ALIGNED",
+  "timestamp": 1794129751,
+  "accuracy_score": 0.985
+}

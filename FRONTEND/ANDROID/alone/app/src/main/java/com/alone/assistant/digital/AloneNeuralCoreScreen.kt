@@ -55,6 +55,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -168,6 +169,8 @@ fun AloneNeuralCoreScreen(
     var showRagChatBar by remember { mutableStateOf(startExpandedTerminal) }
     var chatInput by remember { mutableStateOf("") }
     var selectedArtifactForModal by remember { mutableStateOf<com.alone.cloud.AntigravityArtifact?>(null) }
+    var selectedPdfForPreview by remember { mutableStateOf<GeneratedPdfReport?>(null) }
+    var showHistoryModal by remember { mutableStateOf(false) }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -313,8 +316,9 @@ fun AloneNeuralCoreScreen(
 
         // =====================================================================
         // 3. Top Area — ALONE Identity & Real Microphone Privacy Indicator
-        // Clean, minimal, translucent top bar respecting system insets.
+        // Hidden while expanded Chat Panel is open so headers never overlap.
         // =====================================================================
+        if (!showRagChatBar) {
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -437,6 +441,7 @@ fun AloneNeuralCoreScreen(
                 }
             }
         }
+        }
 
         // =====================================================================
         // 4. Main Area — Intelligence Visualization & Frosted Glass Cards
@@ -463,29 +468,23 @@ fun AloneNeuralCoreScreen(
                 enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
             ) {
-                val listState = rememberLazyListState()
-                LaunchedEffect(uiState.messages.size) {
-                    if (uiState.messages.isNotEmpty()) {
-                        listState.animateScrollToItem(uiState.messages.size - 1)
-                    }
-                }
-
-                // Frosted Glass Chat Container
+                // Dark Frosted Document Workspace Container (Fixed Frame Size)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .height(540.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(24.dp),
-                    color = Color(0x660C1420),
+                    color = Color(0xEB0B0F17),
                     border = BorderStroke(1.dp, Color(0x38FFFFFF)),
-                    shadowElevation = 16.dp
+                    shadowElevation = 18.dp
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
+                            .fillMaxSize()
+                            .padding(14.dp)
                     ) {
-                        // Header: Chat Title + Workspace + Antigravity Telemetry Pill + New Chat button
+                        // Header: Chat Title + Workspace + Single-Line Telemetry Pill
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -495,15 +494,17 @@ fun AloneNeuralCoreScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Text(
-                                    text = "Antigravity Cloud Agent",
+                                    text = "Antigravity Agent",
                                     fontFamily = AloneFonts.MainHeading,
-                                    fontStyle = FontStyle.Italic,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = Color(0xFFF0F6FC)
+                                    fontSize = 14.sp,
+                                    color = Color(0xFFF0F6FC),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Surface(
                                     color = Color(0x2800E5FF),
@@ -515,204 +516,264 @@ fun AloneNeuralCoreScreen(
                                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                                         fontSize = 9.sp,
                                         color = Color(0xFF00E5FF),
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            val isCloudMode = !workerState.isOnline && workerState.bridgeStatus.contains("CLOUD", ignoreCase = true)
+                            val pillColor = when {
+                                workerState.isOnline -> Color(0xFF3FB950)
+                                isCloudMode -> Color(0xFF00E5FF)
+                                else -> Color(0xFFF85149)
+                            }
+                            Surface(
+                                onClick = { cloudClient.refreshStatusInBackground() },
+                                color = pillColor.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(0.8.dp, pillColor)
                             ) {
-                                Surface(
-                                    onClick = { controller.toggleIdeMirror() },
-                                    color = if (uiState.isIdeMirrorActive) Color(0x3300E5FF) else Color(0x22FFFFFF),
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(0.8.dp, if (uiState.isIdeMirrorActive) Color(0xFF00E5FF) else Color(0x44FFFFFF))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(if (uiState.isIdeMirrorActive) Color(0xFF00E5FF) else Color(0xFF8B949E))
-                                        )
-                                        Text(
-                                            text = if (uiState.isIdeMirrorActive) "IDE Mirror" else "Local",
-                                            fontFamily = AloneFonts.Subtext,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (uiState.isIdeMirrorActive) Color(0xFF00E5FF) else Color(0xFF8B949E)
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = { cloudClient.refreshStatusInBackground() },
-                                    color = Color(0x22238636),
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(0.8.dp, Color(0xFF3FB950))
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(if (workerState.isOnline) Color(0xFF3FB950) else Color(0xFFF85149))
-                                        )
-                                        Text(
-                                            text = if (workerState.isOnline) "${workerState.latencyMs}ms · agy v${workerState.cliVersion}" else "OFFLINE",
-                                            fontFamily = AloneFonts.Subtext,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (workerState.isOnline) Color(0xFF3FB950) else Color(0xFFF85149)
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = { controller.startNewRagChat() },
-                                    color = Color(0x26FFFFFF),
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(0.8.dp, Color(0x44FFFFFF))
-                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(pillColor)
+                                    )
                                     Text(
-                                        text = "+ New Chat",
+                                        text = when {
+                                            workerState.isOnline -> "v${workerState.cliVersion}"
+                                            isCloudMode -> "Cloud"
+                                            else -> "Offline"
+                                        },
                                         fontFamily = AloneFonts.Subtext,
-                                        fontWeight = FontWeight.Medium,
                                         fontSize = 10.sp,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        fontWeight = FontWeight.Bold,
+                                        color = pillColor,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
                         }
 
-                        // Scrollable cross-chat messages (Full Antigravity Agent Cards + User Bubbles)
-                        if (uiState.messages.isNotEmpty()) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 140.dp, max = 380.dp)
-                                    .padding(bottom = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(vertical = 4.dp)
-                            ) {
-                                items(uiState.messages, key = { it.id }) { turn ->
-                                    if (turn.role == "user") {
-                                        AssistantUserInputBubble(turn = turn)
-                                    } else {
-                                        AssistantAntigravityOutputCard(
-                                            turn = turn,
-                                            onReviewArtifact = { artifact ->
-                                                selectedArtifactForModal = artifact
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Quick Antigravity directive pills inside Chat Drawer
-                        androidx.compose.foundation.lazy.LazyRow(
+                        // Provider Selector Row: [ ANTIGRAVITY AGENT ] | [ ALONE BRAIN ] + New Session
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 8.dp),
+                                .padding(bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            item {
+                            val isAgy = uiState.activeProvider == AssistantConversationProvider.ANTIGRAVITY_AGENT
+                            Surface(
+                                onClick = { controller.setActiveProvider(AssistantConversationProvider.ANTIGRAVITY_AGENT) },
+                                color = if (isAgy) Color(0xFF0E2936) else Color(0xFF161B22),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, if (isAgy) Color(0xFF00E5FF) else Color(0xFF30363D))
+                            ) {
+                                Text(
+                                    text = "ANTIGRAVITY",
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = if (isAgy) Color(0xFF00E5FF) else Color(0xFF94A3B8),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { controller.setActiveProvider(AssistantConversationProvider.ALONE_BRAIN) },
+                                color = if (!isAgy) Color(0xFF102A1B) else Color(0xFF161B22),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, if (!isAgy) Color(0xFF3FB950) else Color(0xFF30363D))
+                            ) {
+                                Text(
+                                    text = "ALONE BRAIN",
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = if (!isAgy) Color(0xFF3FB950) else Color(0xFF94A3B8),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            Surface(
+                                onClick = {
+                                    controller.refreshHistoryFromSupabase()
+                                    showHistoryModal = true
+                                },
+                                color = Color(0xFF161B22),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = if (uiState.savedHistory.isNotEmpty()) "History (${uiState.savedHistory.size})" else "History",
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = Color(0xFF38BDF8),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { controller.startNewAntigravityConversation() },
+                                color = Color(0xFF161B22),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, Color(0xFF30363D))
+                            ) {
+                                Text(
+                                    text = "New Doc",
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = Color(0xFFE2E8F0),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        // Fixed Middle Viewport (fills exact fixed frame between top options & bottom input)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (uiState.messages.isEmpty()) {
                                 Surface(
-                                    onClick = { controller.refreshIdeTurns() },
-                                    color = Color(0x33101826),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(0.8.dp, Color(0xFF00E5FF))
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFF121822),
+                                    border = BorderStroke(0.8.dp, Color(0xFF263040))
                                 ) {
+                                    Column(
+                                        modifier = Modifier.padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = if (uiState.activeProvider == AssistantConversationProvider.ANTIGRAVITY_AGENT)
+                                                "Antigravity Document Ready" else "ALONE Brain Document Ready",
+                                            fontFamily = AloneFonts.MainHeading,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = Color(0xFFF0F6FC)
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = "Enter a task or instruction below to generate an output document.",
+                                            fontFamily = AloneFonts.Subtext,
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF94A3B8),
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            } else {
+                                val latestUserTurn = uiState.messages.lastOrNull { it.role == "user" }
+                                val latestPlanTurn = uiState.messages.lastOrNull { it.role == "plan" }
+                                val latestOutputTurn = uiState.messages.lastOrNull { it.role != "user" && it.role != "plan" }
+
+                                AssistantGeneratedDocumentView(
+                                    promptTurn = latestUserTurn,
+                                    planTurn = latestPlanTurn,
+                                    outputTurn = latestOutputTurn,
+                                    isGeneratingPlan = uiState.isGeneratingPlan,
+                                    hasPendingPlan = !uiState.pendingPlanGoal.isNullOrBlank(),
+                                    isMacOnline = workerState.isOnline,
+                                    generatedPdfReport = uiState.generatedPdfReport,
+                                    onApprovePlan = { controller.approvePendingPlan() },
+                                    onRejectPlan = { controller.rejectPendingPlan() },
+                                    onRunInCloud = { controller.runPendingPlanWithAloneBrain() },
+                                    onOpenPdf = { report -> selectedPdfForPreview = report },
+                                    onCopyDoc = { controller.copyActiveDocument() },
+                                    onShareDoc = { controller.shareActiveDocument() },
+                                    onDeleteDoc = { controller.deleteActiveDocument() },
+                                    onReviewArtifact = { artifact ->
+                                        selectedArtifactForModal = artifact
+                                    },
+                                    onCancelTask = {
+                                        controller.cancelActiveTask()
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+
+                        // Inline Approval Required Banner (from Vercel / MCP / Daemon)
+                        uiState.pendingApproval?.let { approval ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF1F160A),
+                                border = BorderStroke(1.dp, Color(0xFFE3B341))
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
                                     Text(
-                                        text = "⚡ Sync IDE",
+                                        text = "Approval Required · ${approval.actionType}",
                                         fontFamily = AloneFonts.Subtext,
-                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF00E5FF),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        fontSize = 12.sp,
+                                        color = Color(0xFFE3B341)
                                     )
-                                }
-                            }
-                            item {
-                                Surface(
-                                    onClick = { controller.submitQuery("inspect git status and active workspace", mode = "chat", speakReply = !uiState.isMuted) },
-                                    color = Color(0x33101826),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(0.8.dp, Color(0x4400E5FF))
-                                ) {
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "<> Git Status",
-                                        fontFamily = AloneFonts.Subtext,
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF00E5FF),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        text = approval.description,
+                                        fontFamily = AloneFonts.MainHeading,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFFE6EDF3)
                                     )
-                                }
-                            }
-                            item {
-                                Surface(
-                                    onClick = { controller.submitQuery("verify build integrity and test status", mode = "chat", speakReply = !uiState.isMuted) },
-                                    color = Color(0x33101826),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(0.8.dp, Color(0x4410B981))
-                                ) {
-                                    Text(
-                                        text = "✔ Verify Build",
-                                        fontFamily = AloneFonts.Subtext,
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF34D399),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                            item {
-                                Surface(
-                                    onClick = { controller.submitQuery("check Antigravity bridge status", mode = "chat", speakReply = !uiState.isMuted) },
-                                    color = Color(0x33101826),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(0.8.dp, Color(0x44FFFFFF))
-                                ) {
-                                    Text(
-                                        text = "⚡ Bridge Telemetry",
-                                        fontFamily = AloneFonts.Subtext,
-                                        fontSize = 11.sp,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                            item {
-                                Surface(
-                                    onClick = { controller.submitQuery("inspect active workspace and git branch", mode = "chat", speakReply = !uiState.isMuted) },
-                                    color = Color(0x33101826),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(0.8.dp, Color(0x44FFA726))
-                                ) {
-                                    Text(
-                                        text = "📦 Workspace",
-                                        fontFamily = AloneFonts.Subtext,
-                                        fontSize = 11.sp,
-                                        color = Color(0xFFFFA726),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            onClick = { controller.resolvePendingApproval(true) },
+                                            color = Color(0xFF238636),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Approve",
+                                                fontFamily = AloneFonts.Subtext,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            onClick = { controller.resolvePendingApproval(false) },
+                                            color = Color(0xFF21262D),
+                                            border = BorderStroke(0.8.dp, Color(0xFFF85149)),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Reject",
+                                                fontFamily = AloneFonts.Subtext,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = Color(0xFFF85149),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        // Text input row
+                        // Text input row (Direct connection to Antigravity Engine)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -724,7 +785,7 @@ fun AloneNeuralCoreScreen(
                                 modifier = Modifier.weight(1f),
                                 placeholder = {
                                     Text(
-                                        text = "Send task or instruction to Antigravity...",
+                                        text = "Enter task or instruction...",
                                         fontFamily = AloneFonts.Subtext,
                                         fontSize = 13.sp,
                                         color = Color(0xFF94A3B8)
@@ -743,7 +804,7 @@ fun AloneNeuralCoreScreen(
                                         val clean = chatInput.trim()
                                         if (clean.isNotEmpty()) {
                                             chatInput = ""
-                                            controller.submitQuery(clean, mode = "chat", speakReply = !uiState.isMuted)
+                                            controller.dispatchAntigravityTask(clean)
                                         }
                                     }
                                 ),
@@ -766,7 +827,7 @@ fun AloneNeuralCoreScreen(
                                         val clean = chatInput.trim()
                                         if (clean.isNotEmpty()) {
                                             chatInput = ""
-                                            controller.submitQuery(clean, mode = "chat", speakReply = !uiState.isMuted)
+                                            controller.dispatchAntigravityTask(clean)
                                         }
                                     },
                                 contentAlignment = Alignment.Center
@@ -895,7 +956,7 @@ fun AloneNeuralCoreScreen(
                                 val displayModel = uiState.activeModelLabel.let { label ->
                                     val lower = label.lowercase()
                                     if (lower.contains("ministral") || lower.contains("mistral") || lower.contains("spark") || lower.contains("codestral") || lower.contains("pixtral") || label.isBlank()) {
-                                        "Google Antigravity agy v1.5.14"
+                                        "Google Antigravity agy v1.5.17"
                                     } else {
                                         label
                                     }
@@ -922,13 +983,13 @@ fun AloneNeuralCoreScreen(
                                         .verticalScroll(resultScroll)
                                 ) {
                                     Text(
-                                        text = uiState.primaryDisplayText,
-                                        fontFamily = AloneFonts.MainHeading,
-                                        fontStyle = FontStyle.Italic,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 17.sp,
-                                        lineHeight = 25.sp,
-                                        color = Color(0xFFF8FAFC)
+                                        text = AloneRichTextStyler.styleLine(
+                                            AloneRichTextStyler.extractCleanFinalSummary(uiState.primaryDisplayText),
+                                            baseColor = Color(0xFFF8FAFC),
+                                            baseFont = AloneFonts.MainHeading
+                                        ),
+                                        fontSize = 15.sp,
+                                        lineHeight = 22.sp
                                     )
                                     if (uiState.secondaryDisplayText.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -1011,54 +1072,7 @@ fun AloneNeuralCoreScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(14.dp))
 
-                            // Antigravity Agent & Intelligence Quick Action Pills
-                            androidx.compose.foundation.lazy.LazyRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                item {
-                                    SuggestionChip(
-                                        text = "<> Inspect git status",
-                                        onClick = {
-                                            controller.submitQuery("inspect git status and active workspace", mode = "chat", speakReply = !uiState.isMuted)
-                                        }
-                                    )
-                                }
-                                item {
-                                    SuggestionChip(
-                                        text = "✔ Verify build integrity",
-                                        onClick = {
-                                            controller.submitQuery("verify build integrity and test status", mode = "chat", speakReply = !uiState.isMuted)
-                                        }
-                                    )
-                                }
-                                item {
-                                    SuggestionChip(
-                                        text = "⚡ Bridge & agy CLI",
-                                        onClick = {
-                                            controller.submitQuery("check Antigravity bridge status", mode = "chat", speakReply = !uiState.isMuted)
-                                        }
-                                    )
-                                }
-                                item {
-                                    SuggestionChip(
-                                        text = "📦 Active Workspace",
-                                        onClick = {
-                                            controller.submitQuery("inspect active workspace and git branch", mode = "chat", speakReply = !uiState.isMuted)
-                                        }
-                                    )
-                                }
-                                item {
-                                    SuggestionChip(
-                                        text = "🔋 Device Status",
-                                        onClick = {
-                                            controller.submitQuery("check device status and battery", mode = "chat", speakReply = !uiState.isMuted)
-                                        }
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -1233,140 +1247,288 @@ fun AloneNeuralCoreScreen(
                 onDismiss = { selectedArtifactForModal = null }
             )
         }
-    }
-}
 
-/**
- * User Input Message Bubble
- */
-@Composable
-private fun AssistantUserInputBubble(turn: AssistantChatTurn) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF1F242C),
-            border = BorderStroke(0.8.dp, Color(0xFF38444D))
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "You",
-                        fontFamily = AloneFonts.Subtext,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        color = Color(0xFF58A6FF)
-                    )
-                    Text(
-                        text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(turn.timestampMs)),
-                        fontFamily = AloneFonts.Subtext,
-                        fontSize = 10.sp,
-                        color = Color(0xFF8B949E)
-                    )
-                }
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = turn.content,
-                    fontFamily = AloneFonts.Subtext,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    color = Color(0xFFF0F6FC)
-                )
-            }
+        // In-app PDF viewer modal for the full-lifecycle ALONE Execution Report
+        selectedPdfForPreview?.let { report ->
+            AssistantPdfPreviewDialog(
+                report = report,
+                onDismiss = { selectedPdfForPreview = null }
+            )
+        }
+
+        // Past Conversations History Modal (Open, Copy, Share, Delete per conversation)
+        if (showHistoryModal) {
+            AssistantHistoryDialog(
+                items = uiState.savedHistory,
+                onOpen = { item ->
+                    controller.openSavedConversation(item)
+                    showHistoryModal = false
+                },
+                onCopy = { item -> controller.copySavedConversation(item) },
+                onShare = { item -> controller.shareSavedConversation(item) },
+                onDelete = { item -> controller.deleteSavedConversation(item.id) },
+                onDismiss = { showHistoryModal = false }
+            )
         }
     }
 }
 
 /**
- * Antigravity Agent Output Card (Live Steps, Diff Capsule, Synthesis Output)
+ * Generated Document Workspace — replaces chat bubbles with a structured,
+ * scrollable output document driven by the user's latest prompt & agent output.
  */
 @Composable
-private fun AssistantAntigravityOutputCard(
-    turn: AssistantChatTurn,
-    onReviewArtifact: (AntigravityArtifact) -> Unit
+private fun AssistantGeneratedDocumentView(
+    promptTurn: AssistantChatTurn?,
+    planTurn: AssistantChatTurn?,
+    outputTurn: AssistantChatTurn?,
+    isGeneratingPlan: Boolean = false,
+    hasPendingPlan: Boolean = false,
+    isMacOnline: Boolean = true,
+    generatedPdfReport: GeneratedPdfReport? = null,
+    onApprovePlan: () -> Unit = {},
+    onRejectPlan: () -> Unit = {},
+    onRunInCloud: () -> Unit = {},
+    onOpenPdf: (GeneratedPdfReport) -> Unit = {},
+    onCopyDoc: () -> Unit = {},
+    onShareDoc: () -> Unit = {},
+    onDeleteDoc: () -> Unit = {},
+    onReviewArtifact: (AntigravityArtifact) -> Unit,
+    onCancelTask: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
+    val isStreaming = outputTurn?.status == AntigravityTurnStatus.STREAMING
+    val isFailed = outputTurn?.status == AntigravityTurnStatus.FAILED
+    val docScroll = rememberScrollState()
+
+    LaunchedEffect(outputTurn?.content, outputTurn?.status) {
+        if (isStreaming) {
+            docScroll.animateScrollTo(docScroll.maxValue)
+        }
+    }
+
+    val statusText = when {
+        isGeneratingPlan -> "PLANNING"
+        hasPendingPlan -> "AWAITING APPROVAL"
+        outputTurn == null -> "PREPARING"
+        isStreaming -> "GENERATING"
+        isFailed -> "FAILED"
+        outputTurn.latencyMs > 0 -> "COMPLETED · ${outputTurn.latencyMs / 1000}s"
+        else -> "COMPLETED"
+    }
+    val statusColor = when {
+        isGeneratingPlan -> Color(0xFF00E5FF)
+        hasPendingPlan -> Color(0xFFE3B341)
+        outputTurn == null || isStreaming -> Color(0xFF58A6FF)
+        isFailed -> Color(0xFFF85149)
+        else -> Color(0xFF3FB950)
+    }
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF161B22),
-        border = BorderStroke(0.8.dp, Color(0xFF30363D))
+        color = Color(0xFF11161F),
+        border = BorderStroke(0.9.dp, Color(0xFF283344))
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            // Header: Model Badge + Status
+        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(docScroll)
+                .padding(14.dp)
+        ) {
+            // ── Document Header ───────────────────────────────────────────
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    color = Color(0x22238636),
-                    shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(0.8.dp, Color(0xFF3FB950))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF3FB950))
-                        )
+                    Icon(
+                        imageVector = Icons.Default.Description,
+                        contentDescription = "Generated Document",
+                        tint = Color(0xFF00E5FF),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
                         Text(
-                            text = turn.modelName ?: "Google Antigravity agy v1.5.14",
-                            fontFamily = AloneFonts.Subtext,
+                            text = "Generated Output Document",
+                            fontFamily = AloneFonts.MainHeading,
                             fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFFF0F6FC),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val timestampStr = (outputTurn ?: promptTurn)?.timestampMs?.let {
+                            java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
+                        } ?: ""
+                        Text(
+                            text = "${outputTurn?.modelName ?: "agy v1.5.17"}${if (timestampStr.isNotEmpty()) " · $timestampStr" else ""}",
+                            fontFamily = AloneFonts.Subtext,
                             fontSize = 10.sp,
-                            color = Color(0xFF3FB950)
+                            color = Color(0xFF8B949E),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                val statusText = when (turn.status) {
-                    AntigravityTurnStatus.STREAMING -> "EXECUTING..."
-                    AntigravityTurnStatus.FAILED -> "FAILED"
-                    else -> if (turn.latencyMs > 0) "${turn.latencyMs}ms" else "COMPLETED"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isStreaming) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(11.dp),
+                            strokeWidth = 1.6.dp,
+                            color = Color(0xFF58A6FF)
+                        )
+                        if (onCancelTask != null) {
+                            Surface(
+                                onClick = onCancelTask,
+                                color = Color(0x22F85149),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.6.dp, Color(0xFFF85149))
+                            ) {
+                                Text(
+                                    text = "Stop",
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    color = Color(0xFFF85149),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        color = statusColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(0.7.dp, statusColor.copy(alpha = 0.7f))
+                    ) {
+                        Text(
+                            text = statusText,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = statusColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-                val statusColor = when (turn.status) {
-                    AntigravityTurnStatus.STREAMING -> Color(0xFF58A6FF)
-                    AntigravityTurnStatus.FAILED -> Color(0xFFF85149)
-                    else -> Color(0xFF8B949E)
-                }
+            }
 
+            // ── Document Request / Prompt Metadata ────────────────────────
+            promptTurn?.content?.trim()?.takeIf { it.isNotEmpty() }?.let { promptText ->
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF0B1018),
+                    border = BorderStroke(0.6.dp, Color(0xFF212B3A)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text(
+                            text = "TASK INPUT",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = Color(0xFF58A6FF)
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = promptText,
+                            fontFamily = AloneFonts.Subtext,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = Color(0xFFD2DCE8)
+                        )
+                    }
+                }
+            }
+
+            // ── Divider ───────────────────────────────────────────────────
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.8.dp)
+                    .background(Color(0xFF242F40))
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // ── Document Body (Formatted Output) ──────────────────────────
+            val rawOutput = outputTurn?.content?.trim().orEmpty()
+            val cleanBody = if (rawOutput.startsWith("Dispatching") || rawOutput.startsWith("⚡")) {
+                ""
+            } else {
+                rawOutput
+            }
+
+            if (cleanBody.isNotEmpty()) {
+                FormattedDocumentBody(text = cleanBody)
+            } else if (isGeneratingPlan) {
                 Text(
-                    text = statusText,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    color = statusColor
+                    text = "Antigravity Agent is inspecting the workspace to design a task-specific Implementation Plan...",
+                    fontFamily = AloneFonts.Subtext,
+                    fontSize = 12.sp,
+                    color = Color(0xFF00E5FF)
+                )
+            } else if (hasPendingPlan) {
+                Text(
+                    text = "Review the Implementation Plan below and tap Proceed to execute, or Reject to cancel.",
+                    fontFamily = AloneFonts.Subtext,
+                    fontSize = 12.sp,
+                    color = Color(0xFFE3B341)
+                )
+            } else if (isStreaming || outputTurn == null) {
+                Text(
+                    text = "Generating document from task output...",
+                    fontFamily = AloneFonts.Subtext,
+                    fontSize = 12.sp,
+                    color = Color(0xFF8B949E)
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            // ── Antigravity Plan Designing Structure (shown ONLY while planning / awaiting approval / streaming) ──
+            val isCompletedDoc = !isGeneratingPlan && !hasPendingPlan && !isStreaming && cleanBody.isNotEmpty()
+            if (!isCompletedDoc) {
+                planTurn?.content?.trim()?.takeIf { it.isNotEmpty() }?.let { planText ->
+                    var expandPlan by remember(planTurn.id, isStreaming, cleanBody.isEmpty(), hasPendingPlan) {
+                        mutableStateOf(hasPendingPlan || isStreaming || cleanBody.isEmpty())
+                    }
+                val stepLines = remember(planText) {
+                    planText.lines()
+                        .map { it.trim() }
+                        .filter { it.matches(Regex("^\\d+\\.\\s+.*")) }
+                }
+                val activeStepIndex = remember(outputTurn?.steps?.size, isStreaming, isFailed, cleanBody) {
+                    when {
+                        !isStreaming && !isFailed && cleanBody.isNotEmpty() -> stepLines.size
+                        isFailed -> (outputTurn?.steps?.size ?: 0).coerceAtMost((stepLines.size - 1).coerceAtLeast(0))
+                        else -> (outputTurn?.steps?.size ?: 0).coerceAtMost((stepLines.size - 1).coerceAtLeast(0))
+                    }
+                }
 
-            // 1. Thinking & Execution Steps Accordion
-            if (turn.steps.isNotEmpty()) {
-                var isExpanded by remember { mutableStateOf(turn.status == AntigravityTurnStatus.STREAMING) }
-
+                Spacer(modifier = Modifier.height(10.dp))
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF0D1117),
-                    border = BorderStroke(0.6.dp, Color(0xFF21262D)),
+                    onClick = { expandPlan = !expandPlan },
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF0C121C),
+                    border = BorderStroke(0.7.dp, Color(0xFF1F2D40)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(8.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { isExpanded = !isExpanded },
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1374,58 +1536,406 @@ private fun AssistantAntigravityOutputCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Expand",
-                                    tint = Color(0xFF58A6FF),
-                                    modifier = Modifier.size(15.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isStreaming) Color(0xFF58A6FF) else Color(0xFF3FB950))
                                 )
                                 Text(
-                                    text = "Agent Execution Steps (${turn.steps.size})",
+                                    text = if (stepLines.isNotEmpty()) {
+                                        "Implementation Plan (${stepLines.size} steps)"
+                                    } else {
+                                        "Implementation Plan"
+                                    },
                                     fontFamily = AloneFonts.Subtext,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
-                                    color = Color(0xFFC9D1D9)
+                                    color = Color(0xFF79C0FF)
                                 )
                             }
-
-                            if (turn.status == AntigravityTurnStatus.STREAMING) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
-                                    strokeWidth = 1.8.dp,
-                                    color = Color(0xFF58A6FF)
-                                )
-                            }
+                            Icon(
+                                imageVector = if (expandPlan) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Toggle Plan",
+                                tint = Color(0xFF58A6FF),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
-
-                        if (isExpanded) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                turn.steps.forEach { step ->
-                                    AssistantAgentStepRow(step = step)
+                        if (expandPlan) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                var stepCounter = 0
+                                planText.lines().forEach { rawLine ->
+                                    val line = rawLine.trim()
+                                    when {
+                                        line.isEmpty() -> Spacer(modifier = Modifier.height(2.dp))
+                                        line.startsWith("### ") || line.startsWith("## ") || line.startsWith("# ") -> {
+                                            val heading = line.removePrefix("### ").removePrefix("## ").removePrefix("# ").uppercase()
+                                            val headingColor = when {
+                                                heading.contains("STEP") -> Color(0xFF34D399)
+                                                heading.contains("FINDING") || heading.contains("CONTEXT") -> Color(0xFF818CF8)
+                                                heading.contains("VERIF") -> Color(0xFF38BDF8)
+                                                else -> Color(0xFF00E5FF)
+                                            }
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(3.dp)
+                                                        .height(11.dp)
+                                                        .background(headingColor, RoundedCornerShape(2.dp))
+                                                )
+                                                Text(
+                                                    text = heading,
+                                                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontSize = 10.sp,
+                                                    letterSpacing = 0.8.sp,
+                                                    color = headingColor
+                                                )
+                                            }
+                                        }
+                                        line.matches(Regex("^\\d+\\.\\s+.*")) -> {
+                                            val idx = stepCounter++
+                                            val stepNum = idx + 1
+                                            val stepBody = line.replaceFirst(Regex("^\\d+\\.\\s+"), "")
+                                            val isDoneStep = !isStreaming && !isFailed && cleanBody.isNotEmpty() || idx < activeStepIndex
+                                            val isCurrentStep = isStreaming && idx == activeStepIndex
+                                            val isFailedStep = isFailed && idx == activeStepIndex
+                                            val (iconChar, accentColor, textTint) = when {
+                                                isFailedStep -> Triple("✕", Color(0xFFF85149), Color(0xFFFFB4A9))
+                                                isDoneStep -> Triple("✓", Color(0xFF34D399), Color(0xFFE6EDF3))
+                                                isCurrentStep -> Triple("●", Color(0xFF38BDF8), Color(0xFFF8FAFC))
+                                                else -> Triple("○", Color(0xFF34D399), Color(0xFFE2E8F0))
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFF0A101A),
+                                                border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.35f)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    Surface(
+                                                        color = accentColor.copy(alpha = 0.16f),
+                                                        shape = RoundedCornerShape(5.dp),
+                                                        border = BorderStroke(0.6.dp, accentColor.copy(alpha = 0.55f))
+                                                    ) {
+                                                        Text(
+                                                            text = "$iconChar STEP $stepNum",
+                                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 9.sp,
+                                                            color = accentColor,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = AloneRichTextStyler.styleLine(
+                                                            stepBody,
+                                                            baseColor = textTint,
+                                                            baseFont = androidx.compose.ui.text.font.FontFamily.SansSerif
+                                                        ),
+                                                        fontWeight = FontWeight.Medium,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 18.sp,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") -> {
+                                            val bulletBody = line.drop(2).trim()
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Text(
+                                                    text = "•",
+                                                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                    color = Color(0xFF818CF8)
+                                                )
+                                                Text(
+                                                    text = AloneRichTextStyler.styleLine(
+                                                        bulletBody,
+                                                        baseColor = Color(0xFFD2DCE8),
+                                                        baseFont = androidx.compose.ui.text.font.FontFamily.SansSerif
+                                                    ),
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 17.sp,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                        else -> {
+                                            Text(
+                                                text = AloneRichTextStyler.styleLine(
+                                                    line,
+                                                    baseColor = Color(0xFFE2E8F0),
+                                                    baseFont = androidx.compose.ui.text.font.FontFamily.SansSerif
+                                                ),
+                                                fontSize = 12.sp,
+                                                lineHeight = 18.sp
+                                            )
+                                        }
+                                    }
+                                }
+                                if (hasPendingPlan) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = onApprovePlan,
+                                            color = Color(0xFF238636),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Proceed",
+                                                fontFamily = AloneFonts.Subtext,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            onClick = onRejectPlan,
+                                            color = Color(0xFF21262D),
+                                            border = BorderStroke(0.8.dp, Color(0xFFF85149)),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Reject",
+                                                fontFamily = AloneFonts.Subtext,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = Color(0xFFF85149),
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+            }
 
+            // ── Antigravity-Style Collapsed Execution Telemetry (hidden once PDF report is ready) ──
+            if (!isCompletedDoc && outputTurn != null && outputTurn.steps.isNotEmpty()) {
+                var expandSteps by remember { mutableStateOf(false) }
+                val secs = (outputTurn.latencyMs / 1000L).coerceAtLeast(1L)
+                val telemetryLabel = if (isStreaming) {
+                    "Working · Execution Details (${outputTurn.steps.size})"
+                } else {
+                    "Worked for ${secs}s · Execution Details (${outputTurn.steps.size})"
+                }
                 Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    onClick = { expandSteps = !expandSteps },
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF0D1117),
+                    border = BorderStroke(0.6.dp, Color(0xFF21262D)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = telemetryLabel,
+                                fontFamily = AloneFonts.Subtext,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF8B949E)
+                            )
+                            Icon(
+                                imageVector = if (expandSteps) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Toggle Steps",
+                                tint = Color(0xFF58A6FF),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (expandSteps) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                outputTurn.steps.takeLast(12).forEach { st ->
+                                    Text(
+                                        text = "• [${st.type.name}] ${st.title}",
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFC9D1D9),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            // 2. Main Markdown Output / Synthesis Text
-            if (turn.content.isNotBlank()) {
-                Text(
-                    text = turn.content,
-                    fontFamily = AloneFonts.MainHeading,
-                    fontStyle = FontStyle.Italic,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = Color(0xFFE6EDF3)
-                )
+            // ── Generated PDF Document Card (Full Lifecycle: Input → Plan → Steps → Output) ──
+            generatedPdfReport?.let { pdf ->
+                val localCtx = androidx.compose.ui.platform.LocalContext.current
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF0D1726),
+                    border = BorderStroke(0.9.dp, Color(0xFF00E5FF).copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Description,
+                                contentDescription = "Generated PDF",
+                                tint = Color(0xFF00E5FF),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Full Execution Report (PDF)",
+                                    fontFamily = AloneFonts.MainHeading,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFF0F6FC),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${pdf.fileName} · ${pdf.pageCount} page${if (pdf.pageCount == 1) "" else "s"}",
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = AloneRichTextStyler.PathColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                onClick = { onOpenPdf(pdf) },
+                                color = Color(0xFF00E5FF),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "View PDF",
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = Color(0xFF030A14),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { AlonePdfDocumentGenerator.sharePdf(localCtx, pdf.filePath) },
+                                color = Color(0xFF162030),
+                                border = BorderStroke(0.7.dp, Color(0xFF38BDF8)),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "Share",
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = AloneRichTextStyler.UrlColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            // 3. Artifact / Diff Capsule
-            turn.artifact?.let { artifact ->
+            // ── Document Actions (Copy / Share / Delete) ──────────────────
+            if (isCompletedDoc) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onCopyDoc,
+                        color = Color(0xFF161B22),
+                        border = BorderStroke(0.7.dp, Color(0xFF30363D)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Copy",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = Color(0xFFE6EDF3),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 7.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = onShareDoc,
+                        color = Color(0xFF161B22),
+                        border = BorderStroke(0.7.dp, Color(0xFF38BDF8).copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Share",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = AloneRichTextStyler.UrlColor,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 7.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = onDeleteDoc,
+                        color = Color(0xFF1F1215),
+                        border = BorderStroke(0.7.dp, Color(0xFFF85149).copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Delete",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = Color(0xFFF85149),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+
+            // ── Verification Report / Diff Attachment ─────────────────────
+            outputTurn?.artifact?.let { artifact ->
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -1499,64 +2009,652 @@ private fun AssistantAntigravityOutputCard(
                 }
             }
         }
+        if (hasPendingPlan) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.8.dp)
+                    .background(Color(0xFF283344))
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0D131D))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!isMacOnline) {
+                    Surface(
+                        onClick = onRunInCloud,
+                        color = Color(0xFF0E2936),
+                        border = BorderStroke(0.8.dp, Color(0xFF00E5FF)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1.2f)
+                    ) {
+                        Text(
+                            text = "Cloud Run",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = Color(0xFF00E5FF),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onApprovePlan,
+                    color = Color(0xFF238636),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "Proceed",
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+                Surface(
+                    onClick = onRejectPlan,
+                    color = Color(0xFF21262D),
+                    border = BorderStroke(0.8.dp, Color(0xFFF85149)),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "Reject",
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = Color(0xFFF85149),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+            }
+        }
+        }
     }
 }
 
 /**
- * Single Agent Step Row inside Accordion
+ * Renders markdown-like output text in clean Document format (headings, bullets,
+ * fenced code blocks, and body paragraphs).
  */
 @Composable
-private fun AssistantAgentStepRow(step: AntigravityAgentStep) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF161B22), RoundedCornerShape(6.dp))
-            .padding(6.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            val icon = when (step.type) {
-                AgentStepType.COMMAND_RUN  -> Icons.Default.Terminal
-                AgentStepType.TOOL_CALL    -> Icons.Default.Build
-                AgentStepType.DIFF_UPDATE  -> Icons.Default.Difference
-                AgentStepType.THOUGHT      -> Icons.Default.Psychology
-                AgentStepType.VERIFICATION -> Icons.Default.CheckCircle
-                else                       -> Icons.Default.CheckCircle
-            }
-            val tint = when (step.type) {
-                AgentStepType.COMMAND_RUN  -> Color(0xFF58A6FF)
-                AgentStepType.VERIFICATION -> Color(0xFF3FB950)
-                AgentStepType.DIFF_UPDATE  -> Color(0xFFE3B341)
-                else                       -> Color(0xFF8B949E)
+private fun FormattedDocumentBody(text: String) {
+    val lines = remember(text) { text.lines() }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        var inCodeBlock = false
+        val codeBuffer = StringBuilder()
+
+        lines.forEach { rawLine ->
+            val trimmed = rawLine.trim()
+            if (trimmed.startsWith("```")) {
+                if (inCodeBlock) {
+                    val code = codeBuffer.toString().trimEnd()
+                    codeBuffer.clear()
+                    inCodeBlock = false
+                    if (code.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF0A0E14),
+                            border = BorderStroke(0.6.dp, Color(0xFF263040)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = code,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = Color(0xFFA5D6FF),
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                } else {
+                    inCodeBlock = true
+                }
+                return@forEach
             }
 
-            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
-            Text(
-                text = step.title,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                fontSize = 11.sp,
-                color = Color(0xFFC9D1D9)
-            )
+            if (inCodeBlock) {
+                codeBuffer.appendLine(rawLine)
+                return@forEach
+            }
+
+            when {
+                trimmed.isEmpty() -> Spacer(modifier = Modifier.height(2.dp))
+                trimmed.startsWith("### ") -> {
+                    Text(
+                        text = AloneRichTextStyler.styleLine(
+                            trimmed.removePrefix("### "),
+                            baseColor = AloneRichTextStyler.PlanHeadingColor,
+                            baseFont = AloneFonts.MainHeading
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+                trimmed.startsWith("## ") -> {
+                    Text(
+                        text = AloneRichTextStyler.styleLine(
+                            trimmed.removePrefix("## "),
+                            baseColor = AloneRichTextStyler.PlanAccentColor,
+                            baseFont = AloneFonts.MainHeading
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+                trimmed.startsWith("# ") -> {
+                    Text(
+                        text = AloneRichTextStyler.styleLine(
+                            trimmed.removePrefix("# "),
+                            baseColor = AloneRichTextStyler.BoldAccentColor,
+                            baseFont = AloneFonts.MainHeading
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+                trimmed.startsWith("> ") -> {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFF0C1420),
+                        border = BorderStroke(0.7.dp, Color(0xFF294366)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = trimmed.removePrefix("> ").replace("**", ""),
+                            fontFamily = AloneFonts.Subtext,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = Color(0xFFC9D1D9),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                trimmed.startsWith("|") && trimmed.endsWith("|") && !trimmed.replace("|", "").replace("-", "").replace(":", "").isBlank() -> {
+                    val cells = trimmed.trim('|').split("|").map { it.trim().replace("**", "") }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF0C1119), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        cells.forEach { cell ->
+                            Text(
+                                text = cell,
+                                fontFamily = AloneFonts.Subtext,
+                                fontSize = 11.sp,
+                                color = Color(0xFFD2DCE8),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                trimmed.startsWith("|") && trimmed.endsWith("|") -> {
+                    // Markdown table separator row — skip visual clutter
+                }
+                trimmed.matches(Regex("^\\d+\\.\\s+.*")) -> {
+                    val dotIdx = trimmed.indexOf('.')
+                    val numPrefix = trimmed.substring(0, dotIdx + 1)
+                    val itemBody = trimmed.substring(dotIdx + 1).trim().replace("**", "")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = numPrefix,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = Color(0xFF00E5FF)
+                        )
+                        Text(
+                            text = AloneRichTextStyler.styleLine(itemBody),
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ") -> {
+                    val bulletBody = trimmed.drop(2).trim()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "•",
+                            fontFamily = AloneFonts.Subtext,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = AloneRichTextStyler.PlanAccentColor
+                        )
+                        Text(
+                            text = AloneRichTextStyler.styleLine(bulletBody),
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                else -> {
+                    Text(
+                        text = AloneRichTextStyler.styleLine(trimmed),
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp
+                    )
+                }
+            }
         }
 
-        if (step.detail.isNotBlank()) {
-            Spacer(modifier = Modifier.height(3.dp))
+        if (inCodeBlock && codeBuffer.isNotEmpty()) {
             Surface(
-                color = Color(0xFF09080A),
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(0.6.dp, Color(0xFF21262D)),
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF0A0E14),
+                border = BorderStroke(0.6.dp, Color(0xFF263040)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = step.detail,
+                    text = codeBuffer.toString().trimEnd(),
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = Color(0xFFA5D6FF),
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * User Input Message Bubble
+ */
+@Composable
+private fun AssistantUserInputBubble(turn: AssistantChatTurn) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF1F242C),
+            border = BorderStroke(0.8.dp, Color(0xFF38444D))
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "You",
+                        fontFamily = AloneFonts.Subtext,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = Color(0xFF58A6FF)
+                    )
+                    Text(
+                        text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(turn.timestampMs)),
+                        fontFamily = AloneFonts.Subtext,
+                        fontSize = 10.sp,
+                        color = Color(0xFF8B949E)
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = turn.content,
+                    fontFamily = AloneFonts.Subtext,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = Color(0xFFF0F6FC)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Plan Card — shown immediately after user submits a task.
+ * Displays the numbered execution plan before the agent runs.
+ */
+@Composable
+private fun AssistantPlanCard(turn: AssistantChatTurn) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF0D1A2A),
+        border = BorderStroke(0.8.dp, Color(0xFF1F4E78))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF58A6FF))
+                )
+                Text(
+                    text = "Execution Plan",
+                    fontFamily = AloneFonts.Subtext,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = Color(0xFF58A6FF)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "READY",
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     fontSize = 10.sp,
-                    lineHeight = 14.sp,
-                    color = Color(0xFF8B949E),
-                    modifier = Modifier.padding(5.dp)
+                    color = Color(0xFF3FB950)
                 )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Plan steps
+            val steps = turn.content.lines().filter { it.isNotBlank() }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                steps.forEach { step ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 5.dp)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF58A6FF))
+                        )
+                        Text(
+                            text = step,
+                            fontFamily = AloneFonts.MainHeading,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = Color(0xFFCDD5DF),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Antigravity Agent Output Card — simplified for phone screen.
+ * Shows: model badge + live status badge + Jarvis summary only.
+ * Raw execution steps are NEVER shown on the phone screen.
+ */
+@Composable
+private fun AssistantAntigravityOutputCard(
+    turn: AssistantChatTurn,
+    onReviewArtifact: (AntigravityArtifact) -> Unit,
+    onCancelTask: (() -> Unit)? = null
+) {
+    val isStreaming = turn.status == AntigravityTurnStatus.STREAMING
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF161B22),
+        border = BorderStroke(0.8.dp, Color(0xFF30363D))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            // ── Header: model badge + live status ──────────────────────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    color = Color(0x22238636),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(0.8.dp, Color(0xFF3FB950))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (isStreaming) Color(0xFF58A6FF) else Color(0xFF3FB950))
+                        )
+                        Text(
+                            text = turn.modelName ?: "agy v1.5.17",
+                            fontFamily = AloneFonts.Subtext,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = Color(0xFF3FB950),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Live status badge (replaces raw step accordion)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isStreaming) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(10.dp),
+                            strokeWidth = 1.6.dp,
+                            color = Color(0xFF58A6FF)
+                        )
+                        if (onCancelTask != null) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Surface(
+                                onClick = onCancelTask,
+                                color = Color(0x22F85149),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.6.dp, Color(0xFFF85149))
+                            ) {
+                                Text(
+                                    text = "Cancel",
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    color = Color(0xFFF85149),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    } else if (turn.status == AntigravityTurnStatus.FAILED) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFF85149))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF3FB950))
+                        )
+                    }
+                    Text(
+                        text = when (turn.status) {
+                            AntigravityTurnStatus.STREAMING -> "Running"
+                            AntigravityTurnStatus.FAILED    -> "FAILED"
+                            else -> if (turn.latencyMs > 0) "${turn.latencyMs / 1000}s" else "Done"
+                        },
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = when (turn.status) {
+                            AntigravityTurnStatus.STREAMING -> Color(0xFF58A6FF)
+                            AntigravityTurnStatus.FAILED    -> Color(0xFFF85149)
+                            else -> Color(0xFF8B949E)
+                        }
+                    )
+                }
+            }
+
+            // ── Jarvis summary text (shown only when available & not "dispatching…") ──
+            val summaryText = turn.content.trim()
+            if (summaryText.isNotBlank() &&
+                !summaryText.startsWith("Dispatching") &&
+                !summaryText.startsWith("⚡")
+            ) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = summaryText,
+                    fontFamily = AloneFonts.MainHeading,
+                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = Color(0xFFE6EDF3)
+                )
+            }
+
+            // ── Execution Details Accordion (Collapsed by default; tap to expand) ──
+            if (turn.steps.isNotEmpty()) {
+                var expandSteps by remember { mutableStateOf(false) }
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    onClick = { expandSteps = !expandSteps },
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF0D1117),
+                    border = BorderStroke(0.6.dp, Color(0xFF21262D)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Execution Details (${turn.steps.size})",
+                                fontFamily = AloneFonts.Subtext,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF8B949E)
+                            )
+                            Icon(
+                                imageVector = if (expandSteps) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Toggle Steps",
+                                tint = Color(0xFF58A6FF),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (expandSteps) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                turn.steps.takeLast(12).forEach { st ->
+                                    Text(
+                                        text = "• [${st.type.name}] ${st.title}",
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFC9D1D9),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Artifact capsule (unchanged) ───────────────────────────────
+            turn.artifact?.let { artifact ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF0D1117),
+                    border = BorderStroke(0.6.dp, Color(0xFF30363D)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Description,
+                                contentDescription = "Artifact",
+                                tint = Color(0xFF58A6FF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = artifact.title,
+                                    fontFamily = AloneFonts.Subtext,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFF0F6FC),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                if (artifact.linesAdded > 0 || artifact.linesRemoved > 0) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "+${artifact.linesAdded}",
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            color = Color(0xFF3FB950)
+                                        )
+                                        Text(
+                                            text = "-${artifact.linesRemoved}",
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            color = Color(0xFFF85149)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onReviewArtifact(artifact) },
+                            color = Color(0xFF21262D),
+                            border = BorderStroke(0.6.dp, Color(0xFF30363D)),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "Review",
+                                fontFamily = AloneFonts.Subtext,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                fontSize = 10.sp,
+                                color = Color(0xFF58A6FF),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1617,6 +2715,250 @@ private fun AssistantArtifactReviewDialog(
                             .padding(8.dp)
                             .verticalScroll(rememberScrollState())
                     )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = Color(0xFF58A6FF))
+            }
+        }
+    )
+}
+
+/**
+ * In-app PDF Page Viewer Dialog for the full-lifecycle ALONE Execution Report.
+ */
+@Composable
+private fun AssistantPdfPreviewDialog(
+    report: GeneratedPdfReport,
+    onDismiss: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val pages = remember(report.filePath) {
+        AlonePdfDocumentGenerator.renderPdfPages(report.filePath)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF0D1117),
+        title = {
+            Column {
+                Text(
+                    text = "ALONE Execution Report",
+                    fontFamily = AloneFonts.MainHeading,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = Color(0xFF00E5FF)
+                )
+                Text(
+                    text = "${report.fileName} · ${pages.size} page${if (pages.size == 1) "" else "s"}",
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = AloneRichTextStyler.PathColor
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (pages.isEmpty()) {
+                    Text(
+                        text = "Unable to render PDF pages. Tap Open to view in an external PDF reader.",
+                        fontFamily = AloneFonts.Subtext,
+                        fontSize = 12.sp,
+                        color = Color(0xFF8B949E)
+                    )
+                } else {
+                    pages.forEachIndexed { idx, bmp ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.8.dp, Color(0xFF30363D)),
+                            color = Color(0xFF0B111A)
+                        ) {
+                            androidx.compose.foundation.Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "PDF Page ${idx + 1}",
+                                modifier = Modifier.fillMaxWidth(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.FillWidth
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { AlonePdfDocumentGenerator.openExternalPdf(context, report.filePath) }) {
+                    Text("Open", color = Color(0xFF38BDF8))
+                }
+                TextButton(onClick = { AlonePdfDocumentGenerator.sharePdf(context, report.filePath) }) {
+                    Text("Share", color = Color(0xFF34D399))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = Color(0xFFE6EDF3))
+                }
+            }
+        }
+    )
+}
+
+/**
+ * Past Conversations History Modal — lists saved conversations with Open, Copy, Share, and Delete.
+ */
+@Composable
+private fun AssistantHistoryDialog(
+    items: List<AloneSavedConversation>,
+    onOpen: (AloneSavedConversation) -> Unit,
+    onCopy: (AloneSavedConversation) -> Unit,
+    onShare: (AloneSavedConversation) -> Unit,
+    onDelete: (AloneSavedConversation) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF0D1117),
+        title = {
+            Text(
+                text = "Past Conversations (${items.size})",
+                fontFamily = AloneFonts.MainHeading,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = Color(0xFF00E5FF)
+            )
+        },
+        text = {
+            if (items.isEmpty()) {
+                Text(
+                    text = "No past conversations saved yet. Run a task to generate your first report.",
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                    color = Color(0xFF94A3B8)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items.forEach { item ->
+                        val timeStr = java.text.SimpleDateFormat("dd MMM · HH:mm", java.util.Locale.getDefault())
+                            .format(java.util.Date(item.timestampMs))
+                        Surface(
+                            onClick = { onOpen(item) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF121822),
+                            border = BorderStroke(0.7.dp, Color(0xFF283344)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = item.taskInput,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFF0F6FC),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = "$timeStr · ${item.status} · ${item.modelName}",
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    color = AloneRichTextStyler.PathColor
+                                )
+                                if (item.finalSummary.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = item.finalSummary,
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF94A3B8),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { onOpen(item) },
+                                        color = Color(0xFF0E2936),
+                                        border = BorderStroke(0.6.dp, Color(0xFF00E5FF)),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "Open",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF00E5FF),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 5.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { onCopy(item) },
+                                        color = Color(0xFF161B22),
+                                        border = BorderStroke(0.6.dp, Color(0xFF30363D)),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "Copy",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFE6EDF3),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 5.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { onShare(item) },
+                                        color = Color(0xFF161B22),
+                                        border = BorderStroke(0.6.dp, Color(0xFF38BDF8)),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "Share",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AloneRichTextStyler.UrlColor,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 5.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { onDelete(item) },
+                                        color = Color(0xFF1F1215),
+                                        border = BorderStroke(0.6.dp, Color(0xFFF85149)),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "Delete",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFF85149),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },

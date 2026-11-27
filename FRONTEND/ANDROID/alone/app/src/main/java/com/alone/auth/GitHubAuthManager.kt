@@ -48,6 +48,10 @@ class GitHubAuthManager private constructor(private val context: Context) {
         return supabaseAuth.getGithubAuthUrl(redirectUri)
     }
 
+    suspend fun getLinkAuthorizationUrl(redirectUri: String = DEFAULT_REDIRECT_URI): Result<String> {
+        return supabaseAuth.getLinkGithubUrl(redirectUri)
+    }
+
     /**
      * Handles the deep link return from Supabase GitHub OAuth (alone://auth/callback).
      * Parses the authorization code or access/refresh tokens and establishes the Supabase session.
@@ -60,6 +64,17 @@ class GitHubAuthManager private constructor(private val context: Context) {
             if (result.isSuccess) {
                 val user = result.getOrNull()
                 Log.d(TAG, "GitHub OAuth sign-in successful for user: ${user?.email} (${user?.fullName})")
+                val pToken = supabaseAuth.getGithubProviderToken()
+                    ?: uri.getQueryParameter("provider_token")
+                    ?: uri.fragment?.split("&")
+                        ?.firstOrNull { it.startsWith("provider_token=") }
+                        ?.substringAfter("provider_token=")
+                if (!pToken.isNullOrBlank()) {
+                    Log.d(TAG, "Syncing GitHub provider_token & repositories to Supabase...")
+                    com.alone.integrations.github.GitHubAuthorizationManager
+                        .getInstance(context)
+                        .connectWithToken(pToken)
+                }
             } else {
                 Log.e(TAG, "GitHub OAuth sign-in failed: ${result.exceptionOrNull()?.message}")
             }

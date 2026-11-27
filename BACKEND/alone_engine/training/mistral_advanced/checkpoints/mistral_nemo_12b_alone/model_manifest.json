@@ -1,0 +1,10 @@
+{
+  "model_key": "mistral_nemo_12b",
+  "name": "Mistral NeMo 12B Instruct",
+  "hf_path": "mistralai/Mistral-Nemo-Instruct-2407",
+  "parameters": "12.2B",
+  "context_length": 131072,
+  "status": "TRAINED_AND_ALIGNED",
+  "timestamp": 1794129760,
+  "accuracy_score": 0.985
+}

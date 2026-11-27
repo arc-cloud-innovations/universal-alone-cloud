@@ -45,6 +45,8 @@ fun GitHubAuthorizationScreen(
     val status by authorizationManager.statusState.collectAsState()
     val isLoading by authorizationManager.isLoading.collectAsState()
     val errorMessage by authorizationManager.errorMessage.collectAsState()
+    var showConnectDialog by remember { mutableStateOf(false) }
+    var patInput by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         authorizationManager.refreshStatus()
@@ -135,10 +137,11 @@ fun GitHubAuthorizationScreen(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Section 1: Authenticated Identity
+                // Section 1: Separate GitHub Authenticated Identity (from Supabase github_connections)
                 item {
+                    val ghProfile = status?.userProfile
                     Text(
-                        text = "AUTHENTICATED IDENTITY",
+                        text = "GITHUB ACCOUNT",
                         fontFamily = AloneFonts.Alkatra,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -149,7 +152,10 @@ fun GitHubAuthorizationScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF13131A)),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33A855F7))
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (ghProfile != null) Color(0x33A855F7) else Color(0xFF2A2A38)
+                        )
                     ) {
                         Row(
                             modifier = Modifier
@@ -166,32 +172,56 @@ fun GitHubAuthorizationScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Person,
-                                    contentDescription = "User",
-                                    tint = Color(0xFFA855F7)
+                                    contentDescription = "GitHub User",
+                                    tint = if (ghProfile != null) Color(0xFFA855F7) else Color(0xFF9E9E9E)
                                 )
                             }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = currentUser?.fullName ?: "GitHub User",
+                                    text = ghProfile?.fullName?.takeIf { it.isNotBlank() }
+                                        ?: "Not Connected",
                                     fontFamily = AloneFonts.Alkatra,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
                                 Text(
-                                    text = currentUser?.email ?: "universalcloud.inno@gmail.com",
+                                    text = if (ghProfile != null) {
+                                        ghProfile.email.ifBlank { "Saved in Supabase" }
+                                    } else {
+                                        "Tap Connect to link your GitHub account"
+                                    },
                                     fontFamily = AloneFonts.Bentham,
                                     fontSize = 12.sp,
                                     color = Color(0xFF9E9E9E)
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Verified",
-                                tint = Color(0xFF22C55E),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            TextButton(onClick = {
+                                coroutineScope.launch {
+                                    val ghAuth = com.alone.auth.GitHubAuthManager.getInstance(context)
+                                    val linkResult = ghAuth.getLinkAuthorizationUrl()
+                                    if (linkResult.isSuccess) {
+                                        val authUrl = linkResult.getOrThrow()
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse(authUrl)
+                                            )
+                                        )
+                                    } else {
+                                        // Supabase manual linking is disabled on this project; use direct GitHub token connect
+                                        showConnectDialog = true
+                                    }
+                                }
+                            }) {
+                                Text(
+                                    text = if (ghProfile != null) "Switch" else "Connect",
+                                    color = Color(0xFFA855F7),
+                                    fontFamily = AloneFonts.Alkatra,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
@@ -492,5 +522,62 @@ fun GitHubAuthorizationScreen(
                 }
             }
         }
+    }
+
+    if (showConnectDialog) {
+        AlertDialog(
+            onDismissRequest = { showConnectDialog = false },
+            containerColor = Color(0xFF13131A),
+            title = {
+                Text(
+                    text = "Connect GitHub Account",
+                    fontFamily = AloneFonts.Alkatra,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "Enter a GitHub Personal Access Token (repo, read:user) to link your GitHub account and sync repositories to Supabase.",
+                        fontFamily = AloneFonts.Bentham,
+                        fontSize = 13.sp,
+                        color = Color(0xFF9E9E9E)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = patInput,
+                        onValueChange = { patInput = it },
+                        label = { Text("GitHub Token (ghp_...)") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFA855F7),
+                            unfocusedBorderColor = Color(0xFF2A2A38)
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val token = patInput.trim()
+                        showConnectDialog = false
+                        coroutineScope.launch {
+                            authorizationManager.connectWithToken(token)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFA855F7))
+                ) {
+                    Text("Connect & Sync", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConnectDialog = false }) {
+                    Text("Cancel", color = Color(0xFF9E9E9E))
+                }
+            }
+        )
     }
 }

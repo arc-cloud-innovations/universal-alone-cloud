@@ -192,6 +192,17 @@ fun AloneSettingsHomeScreen(
 
                     SettingsDivider()
 
+                    // 4. GitHub Integration option
+                    DarkSettingRow(
+                        flaticon = FlaticonIcons.Code,
+                        title = "GitHub",
+                        subtitle = "Connect GitHub account & select active repository",
+                        accentTint = Color(0xFFE2E8F0),
+                        onClick = { onNavigate("github") }
+                    )
+
+                    SettingsDivider()
+
                     // 4. Permissions settings option
                     DarkSettingRow(
                         flaticon = FlaticonIcons.ShieldCheck,

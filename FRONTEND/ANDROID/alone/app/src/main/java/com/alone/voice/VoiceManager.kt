@@ -204,6 +204,18 @@ class VoiceManager private constructor(private val context: Context) {
     }
 
     /**
+     * Returns true if native Telugu (te-IN) TTS voice data is installed/available on this device.
+     */
+    fun isTeluguVoiceInstalled(): Boolean = androidTtsProvider.isTeluguInstalled()
+
+    /**
+     * Re-scans Android TTS engine voices (e.g. after returning from TTS voice data settings).
+     */
+    fun refreshTtsVoices() {
+        androidTtsProvider.refreshVoices()
+    }
+
+    /**
      * Returns real-time diagnostic telemetry for settings and debug consoles.
      */
     fun getDiagnostics(): VoiceDiagnostics {

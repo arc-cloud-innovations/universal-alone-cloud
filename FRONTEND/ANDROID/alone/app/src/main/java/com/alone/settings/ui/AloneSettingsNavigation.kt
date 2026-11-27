@@ -222,5 +222,10 @@ fun AloneSettingsNavigation(
                 onBack = handleBack
             )
         }
+        composable("github") {
+            com.alone.integrations.github.GitHubAuthorizationScreen(
+                onNavigateBack = handleBack
+            )
+        }
     }
 }

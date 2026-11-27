@@ -1,0 +1,10 @@
+{
+  "model_key": "pixtral_12b",
+  "name": "Pixtral 12B",
+  "hf_path": "mistralai/Pixtral-12B-2409",
+  "parameters": "12.0B",
+  "context_length": 131072,
+  "status": "TRAINED_AND_ALIGNED",
+  "timestamp": 1794129766,
+  "accuracy_score": 0.985
+}

@@ -369,36 +369,41 @@ fun RegisterScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Google Sign-In Button
-            OutlinedButton(
+            // GitHub Sign-In Button
+            Button(
                 onClick = {
-                    isLoading = true
-                    googleSignInClient.signOut().addOnCompleteListener {
-                        googleLauncher.launch(googleSignInClient.signInIntent)
-                    }
+                    val authUrl = com.alone.auth.GitHubAuthManager
+                        .getInstance(context)
+                        .getAuthorizationUrl()
+                    context.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(authUrl)
+                        )
+                    )
                 },
                 enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, fieldBorder),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111827))
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_google_g),
-                        contentDescription = "Google Logo",
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = "GitHub Logo",
+                        tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "Continue with Google",
+                        text = "Continue with GitHub",
                         fontFamily = AloneFonts.Subtext,
-                        color = darkText,
+                        color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
                     )

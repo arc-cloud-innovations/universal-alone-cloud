@@ -187,6 +187,31 @@ try:
 except Exception as _gh_mount_err:
     logger.warning(f"Could not mount github_auth_router: {_gh_mount_err}")
 
+# Mount ALONE Cloud Pipeline Router (/v1/cloud/*)
+try:
+    from api.v1.cloud_pipeline_routes import router as cloud_pipeline_router
+    app.include_router(cloud_pipeline_router)
+    app.include_router(cloud_pipeline_router, prefix="/api")
+    logger.info("Successfully mounted ALONE Cloud Pipeline router at /v1/cloud")
+except Exception as _cloud_mount_err:
+    logger.warning(f"Could not mount cloud_pipeline_router: {_cloud_mount_err}")
+
+# Mount ALONE Remote MCP Server Router (/mcp, /.well-known/oauth-*, /oauth/*)
+try:
+    from mcp_server.router import router as mcp_router
+    app.include_router(mcp_router)
+    logger.info("Successfully mounted ALONE Remote MCP Server at /mcp")
+except Exception as _mcp_mount_err:
+    logger.warning(f"Could not mount mcp_router: {_mcp_mount_err}")
+
+# Mount ALONE Dual-Chat Conversation Gateway Router (/v1/conversations/*)
+try:
+    from api.v1.dual_chat_routes import router as dual_chat_router
+    app.include_router(dual_chat_router)
+    logger.info("Successfully mounted ALONE Dual-Chat Gateway at /v1/conversations")
+except Exception as _dc_mount_err:
+    logger.warning(f"Could not mount dual_chat_router: {_dc_mount_err}")
+
 @app.get("/create-app", response_class=HTMLResponse)
 async def get_create_app_page():
     try:

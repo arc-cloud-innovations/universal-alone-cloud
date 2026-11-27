@@ -282,11 +282,17 @@ class AndroidTtsProvider(
         }
 
         val targetLocale = profile.getLocaleFor(language)
-        val textToSpeak = text
+        var effectiveLocale = targetLocale
+        var textToSpeak = text
         var voiceAssigned = false
 
+        fun isVoiceUsable(voice: Voice): Boolean {
+            val features = voice.features
+            return features == null || !features.contains(AndroidTTS.Engine.KEY_FEATURE_NOT_INSTALLED)
+        }
+
         // 1. Direct assignment for detected Telugu voice
-        if (language == VoiceLanguage.TELUGU && detectedTeluguVoice != null) {
+        if (language == VoiceLanguage.TELUGU && detectedTeluguVoice != null && isVoiceUsable(detectedTeluguVoice!!)) {
             try {
                 engine.voice = detectedTeluguVoice
                 voiceAssigned = true
@@ -296,12 +302,12 @@ class AndroidTtsProvider(
             }
         }
 
-        // Select compatible voice from engine voices
+        // Select compatible installed voice from engine voices
         try {
             val voices = engine.voices
             if (!voices.isNullOrEmpty()) {
                 val candidateVoices = voices.filter { v ->
-                    v.locale.language.equals(targetLocale.language, ignoreCase = true)
+                    v.locale.language.equals(targetLocale.language, ignoreCase = true) && isVoiceUsable(v)
                 }
                 if (candidateVoices.isNotEmpty()) {
                     val matchingVoice = candidateVoices.firstOrNull {
@@ -330,6 +336,28 @@ class AndroidTtsProvider(
                 if (langRes >= AndroidTTS.LANG_AVAILABLE) {
                     voiceAssigned = true
                 }
+            }
+        }
+
+        // Phonetic Telish fallback when native Telugu TTS voice pack is not yet installed
+        if (!voiceAssigned && language == VoiceLanguage.TELUGU && TeluguTransliterator.hasTeluguChars(text)) {
+            val transliterated = TeluguTransliterator.transliterate(text)
+            if (transliterated.isNotBlank()) {
+                textToSpeak = transliterated
+                effectiveLocale = profile.englishLocale
+                if (detectedEnglishVoice != null && isVoiceUsable(detectedEnglishVoice!!)) {
+                    try {
+                        engine.voice = detectedEnglishVoice
+                        voiceAssigned = true
+                    } catch (_: Exception) {}
+                }
+                if (!voiceAssigned) {
+                    val enRes = engine.setLanguage(effectiveLocale)
+                    if (enRes >= AndroidTTS.LANG_AVAILABLE) {
+                        voiceAssigned = true
+                    }
+                }
+                VoiceLogger.tts("Native te-IN TTS voice unavailable; using phonetic Telish fallback on ${effectiveLocale.toLanguageTag()}.")
             }
         }
 
@@ -482,4 +510,10 @@ class AndroidTtsProvider(
     fun getDetectedEnglishVoiceName(): String = detectedEnglishVoice?.name ?: "System Default (en-IN/en)"
     fun getDetectedTeluguVoiceName(): String = detectedTeluguVoice?.name ?: if (isTeluguSupported) "System Default (te-IN)" else "Not Installed (Install te-IN in Android TTS)"
     fun isTeluguInstalled(): Boolean = isTeluguSupported
+
+    fun refreshVoices() {
+        if (isInitialized && tts != null) {
+            discoverVoices()
+        }
+    }
 }

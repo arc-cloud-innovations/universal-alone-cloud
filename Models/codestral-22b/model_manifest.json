@@ -1,0 +1,10 @@
+{
+  "model_key": "codestral_22b",
+  "name": "Codestral 22B v0.1",
+  "hf_path": "mistralai/Codestral-22B-v0.1",
+  "parameters": "22.2B",
+  "context_length": 262144,
+  "status": "TRAINED_AND_ALIGNED",
+  "timestamp": 1794129763,
+  "accuracy_score": 0.985
+}

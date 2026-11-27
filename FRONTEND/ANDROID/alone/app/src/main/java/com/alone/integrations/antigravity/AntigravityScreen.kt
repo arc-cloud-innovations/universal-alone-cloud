@@ -54,34 +54,13 @@ fun AntigravityScreen(
     var currentTask by remember { mutableStateOf<AntigravityTaskState?>(null) }
     var cloudWorkerHost by remember { mutableStateOf("macOS (Apple Silicon)") }
 
-    val supabaseUrl = "https://rikhxcqwtnljurvrulyv.supabase.co"
-    val apiKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJpa2h4Y3F3dG5sanVydnJ1bHl2Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5MDU1NjkxOCwiZXhwIjoyMTA2MTMyOTE4fQ.2YvdpBBNn3RT7HqGbarGbpw32H7FJ1kEBgg3gFmcmz8"
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            try {
-                val url = URL("$supabaseUrl/rest/v1/automation_workers?select=*&limit=1")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 3000
-                    readTimeout = 3000
-                    setRequestProperty("apikey", apiKey)
-                    setRequestProperty("Authorization", "Bearer $apiKey")
-                }
-                if (conn.responseCode in 200..299) {
-                    val arr = org.json.JSONArray(conn.inputStream.bufferedReader().readText())
-                    if (arr.length() > 0) {
-                        val w = arr.getJSONObject(0)
-                        val st = w.optString("status", "ONLINE")
-                        withContext(Dispatchers.Main) {
-                            cliHealthy = st in listOf("ONLINE", "BUSY")
-                            cliVersion = w.optString("agy_cli_version", "1.5.14")
-                            cloudWorkerHost = w.optString("host_name", "macOS (Apple Silicon)")
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
+        val state = com.alone.cloud.AntigravityCloudClient.getInstance(context).fetchWorkerStatus()
+        cliHealthy = state.isOnline
+        cliVersion = state.cliVersion
+        cloudWorkerHost = state.bridgeStatus
     }
 
     val scrollState = rememberScrollState()
@@ -262,89 +241,27 @@ fun AntigravityScreen(
                                 scope.launch(Dispatchers.IO) {
                                     var cloudSucceeded = false
                                     try {
-                                        // 1. Post to Supabase Cloud
-                                        val postUrl = URL("$supabaseUrl/rest/v1/automation_tasks")
-                                        val postConn = (postUrl.openConnection() as HttpURLConnection).apply {
-                                            requestMethod = "POST"
-                                            doOutput = true
-                                            connectTimeout = 5000
-                                            readTimeout = 8000
-                                            setRequestProperty("apikey", apiKey)
-                                            setRequestProperty("Authorization", "Bearer $apiKey")
-                                            setRequestProperty("Content-Type", "application/json")
-                                            setRequestProperty("Prefer", "return=representation")
-                                        }
-                                        val nowMs = System.currentTimeMillis()
-                                        val taskPayload = JSONObject().apply {
-                                            put("task_id", newTaskId)
-                                            put("project_id", "alone-core")
-                                            put("goal", clean)
-                                            put("branch_name", "main")
-                                            put("status", "PENDING")
-                                            put("trigger_source", "USER_ANDROID")
-                                            put("created_at_ms", nowMs)
-                                            put("updated_at_ms", nowMs)
-                                        }
-                                        postConn.outputStream.use { it.write(taskPayload.toString().toByteArray()) }
-
-                                        if (postConn.responseCode in 200..299) {
+                                        val cloudClient = com.alone.cloud.AntigravityCloudClient.getInstance(context)
+                                        val submitResult = cloudClient.submitTask(
+                                            goal = clean,
+                                            projectId = "alone-core",
+                                            branchName = "main",
+                                            triggerSource = "USER_ANDROID"
+                                        )
+                                        if (submitResult.isSuccess) {
                                             cloudSucceeded = true
-                                            // Poll Supabase Cloud for live execution progress & events
-                                            for (i in 0 until 80) {
-                                                delay(1200)
-                                                // Check task status
-                                                val statusUrl = URL("$supabaseUrl/rest/v1/automation_tasks?task_id=eq.$newTaskId")
-                                                val sConn = (statusUrl.openConnection() as HttpURLConnection).apply {
-                                                    requestMethod = "GET"
-                                                    connectTimeout = 3000
-                                                    readTimeout = 3000
-                                                    setRequestProperty("apikey", apiKey)
-                                                    setRequestProperty("Authorization", "Bearer $apiKey")
-                                                }
-                                                if (sConn.responseCode in 200..299) {
-                                                    val sArr = org.json.JSONArray(sConn.inputStream.bufferedReader().readText())
-                                                    if (sArr.length() > 0) {
-                                                        val tObj = sArr.getJSONObject(0)
-                                                        val st = tObj.optString("status", "RUNNING")
-                                                        val resultSummary = tObj.optString("result_summary").ifBlank { null }
-
-                                                        // Fetch streaming events
-                                                        val evUrl = URL("$supabaseUrl/rest/v1/automation_task_events?task_id=eq.$newTaskId&order=timestamp_ms.asc")
-                                                        val evConn = (evUrl.openConnection() as HttpURLConnection).apply {
-                                                            requestMethod = "GET"
-                                                            connectTimeout = 3000
-                                                            readTimeout = 3000
-                                                            setRequestProperty("apikey", apiKey)
-                                                            setRequestProperty("Authorization", "Bearer $apiKey")
-                                                        }
-                                                        val liveSteps = mutableListOf<String>()
-                                                        if (evConn.responseCode in 200..299) {
-                                                            val evArr = org.json.JSONArray(evConn.inputStream.bufferedReader().readText())
-                                                            for (j in 0 until evArr.length()) {
-                                                                val ev = evArr.getJSONObject(j)
-                                                                val msg = ev.optString("message", "")
-                                                                val evType = ev.optString("event_type", "")
-                                                                if (msg.isNotBlank() && !liveSteps.contains(msg)) {
-                                                                    liveSteps.add("$evType: $msg")
-                                                                }
-                                                            }
-                                                        }
-                                                        if (liveSteps.isEmpty()) {
-                                                            liveSteps.add("Worker executing turns with Google Antigravity...")
-                                                        }
-
-                                                        withContext(Dispatchers.Main) {
-                                                            currentTask = AntigravityTaskState(
-                                                                taskId = newTaskId,
-                                                                goal = clean,
-                                                                status = st,
-                                                                steps = liveSteps.takeLast(6),
-                                                                summary = if (st in listOf("SUCCEEDED", "FAILED")) resultSummary ?: "Turn completed in Supabase Cloud." else null
-                                                            )
-                                                        }
-
-                                                        if (st in listOf("SUCCEEDED", "FAILED")) break
-                                                    }
+                                            val submittedTaskId = submitResult.getOrThrow()
+                                            cloudClient.streamTaskProgress(submittedTaskId).collect { progress ->
+                                                val liveSteps = progress.steps.map { "${it.type.name}: ${it.title}" }
+                                                    .ifEmpty { listOf("Worker executing turns with Google Antigravity...") }
+                                                withContext(Dispatchers.Main) {
+                                                    currentTask = AntigravityTaskState(
+                                                        taskId = submittedTaskId,
+                                                        goal = clean,
+                                                        status = progress.status,
+                                                        steps = liveSteps.takeLast(6),
+                                                        summary = if (progress.isFinished) progress.finalSummary ?: "Turn completed in Cloud Pipeline." else null
+                                                    )
                                                 }
                                             }
                                         }

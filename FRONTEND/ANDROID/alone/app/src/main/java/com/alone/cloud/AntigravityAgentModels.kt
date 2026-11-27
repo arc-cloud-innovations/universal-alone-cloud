@@ -51,11 +51,20 @@ data class AntigravityAgentTurn(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
+data class AntigravityApprovalRequest(
+    val approvalId: String,
+    val taskId: String,
+    val actionType: String,
+    val description: String,
+    val diffPreview: String? = null
+)
+
 data class AntigravityTaskProgress(
     val taskId: String,
     val status: String,
     val steps: List<AntigravityAgentStep>,
     val finalSummary: String?,
     val artifact: AntigravityArtifact?,
-    val isFinished: Boolean
+    val isFinished: Boolean,
+    val pendingApproval: AntigravityApprovalRequest? = null
 )

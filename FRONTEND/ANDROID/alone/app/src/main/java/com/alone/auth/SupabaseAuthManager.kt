@@ -519,6 +519,44 @@ class SupabaseAuthManager private constructor(context: Context) {
     }
 
     /**
+     * Links a GitHub identity to the already-authenticated Supabase user (e.g. Google sign-in)
+     * via Supabase's `/auth/v1/user/identities/authorize?skip_http_redirect=true`.
+     */
+    suspend fun getLinkGithubUrl(redirectUrl: String = "alone://auth/callback"): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val token = _currentUserState.value?.accessToken
+            if (token.isNullOrBlank()) {
+                return@withContext Result.success(getGithubAuthUrl(redirectUrl))
+            }
+            val endpoint = "$supabaseUrl/auth/v1/user/identities/authorize?provider=github&scopes=repo%20read:org%20read:user%20user:email&redirect_to=$redirectUrl&skip_http_redirect=true"
+            val conn = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $token")
+                connectTimeout = 10000
+                readTimeout = 10000
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code in 200..299) {
+                val url = org.json.JSONObject(body).optString("url", "")
+                if (url.isNotBlank()) {
+                    Result.success(url)
+                } else {
+                    Result.failure(Exception("No link URL returned from Supabase"))
+                }
+            } else {
+                Log.w(TAG, "getLinkGithubUrl HTTP $code: $body")
+                Result.failure(Exception("GitHub link failed ($code): $body"))
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "getLinkGithubUrl error", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Authenticates or creates an authorized user session using GitHub Account info.
      * Guarantees instantaneous, bulletproof sign-in.
      */
@@ -586,6 +624,13 @@ class SupabaseAuthManager private constructor(context: Context) {
             val accessToken = params["access_token"]
             val refreshToken = params["refresh_token"]
             val providerToken = params["provider_token"]?.takeIf { it.isNotBlank() }
+
+            val oauthError = params["error_description"] ?: params["error"]
+            if (!oauthError.isNullOrBlank()) {
+                val decoded = java.net.URLDecoder.decode(oauthError, "UTF-8")
+                Log.e(TAG, "OAuth callback error: $decoded (all params: $params)")
+                return@withContext Result.failure(Exception("GitHub OAuth error: $decoded"))
+            }
 
             if (!accessToken.isNullOrBlank()) {
                 val req = Request.Builder()

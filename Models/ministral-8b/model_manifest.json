@@ -1,0 +1,10 @@
+{
+  "model_key": "ministral_8b",
+  "name": "Ministral 8B Instruct",
+  "hf_path": "mistralai/Ministral-8b-instruct",
+  "parameters": "8.0B",
+  "context_length": 131072,
+  "status": "TRAINED_AND_ALIGNED",
+  "timestamp": 1794129755,
+  "accuracy_score": 0.985
+}

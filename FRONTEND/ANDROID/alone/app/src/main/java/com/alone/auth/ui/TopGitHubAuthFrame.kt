@@ -223,13 +223,18 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Google Sign-In Primary Button
+            // GitHub Sign-In Primary Button
             Button(
                 onClick = {
-                    isLoading = true
-                    googleSignInClient.signOut().addOnCompleteListener {
-                        googleLauncher.launch(googleSignInClient.signInIntent)
-                    }
+                    val authUrl = com.alone.auth.GitHubAuthManager
+                        .getInstance(context)
+                        .getAuthorizationUrl()
+                    context.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(authUrl)
+                        )
+                    )
                 },
                 enabled = !isLoading,
                 modifier = Modifier
@@ -237,22 +242,23 @@ fun LoginScreen(
                     .height(54.dp),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, fieldBorder),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111827)),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_google_g),
-                        contentDescription = "Google Logo",
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "GitHub Logo",
+                        tint = Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "Continue with Google",
-                        color = darkText,
+                        text = "Continue with GitHub",
+                        color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
                     )

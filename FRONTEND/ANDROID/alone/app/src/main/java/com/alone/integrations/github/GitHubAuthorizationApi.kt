@@ -87,65 +87,418 @@ class GitHubAuthorizationApi(private val context: Context) {
     }
 
     /**
-     * Calls GET /integrations/github/authorization/status
+     * Reads separate GitHub account, installation, and repository state directly from Supabase
+     * (github_connections, github_installations, github_repositories).
      */
     suspend fun getStatus(explicitUid: String? = null): Result<GitHubAuthorizationStatus> = withContext(Dispatchers.IO) {
         try {
             val uid = explicitUid ?: authManager.currentUserState.value?.id
-            val endpoint = if (!uid.isNullOrBlank()) {
-                "$DEFAULT_BACKEND_URL/integrations/github/authorization/status?user_id=$uid"
-            } else {
-                "$DEFAULT_BACKEND_URL/integrations/github/authorization/status"
+            val token = authManager.currentUserState.value?.accessToken
+            if (uid.isNullOrBlank() || token.isNullOrBlank()) {
+                return@withContext Result.failure(Exception("Not signed in to ALONE"))
             }
-            val url = URL(endpoint)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                val token = authManager.currentUserState.value?.accessToken
-                if (!token.isNullOrBlank()) {
+
+            val baseUrl = SupabaseAuthManager.DEFAULT_SUPABASE_URL
+            val anonKey = SupabaseAuthManager.DEFAULT_ANON_KEY
+
+            fun supabaseGet(path: String): org.json.JSONArray {
+                val conn = (URL("$baseUrl/rest/v1/$path").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("apikey", anonKey)
                     setRequestProperty("Authorization", "Bearer $token")
+                    connectTimeout = 10000
+                    readTimeout = 10000
                 }
-                if (!uid.isNullOrBlank()) {
-                    setRequestProperty("X-User-ID", uid)
-                }
-                connectTimeout = 15000
-                readTimeout = 15000
+                val code = conn.responseCode
+                if (code !in 200..299) return org.json.JSONArray()
+                val text = BufferedReader(InputStreamReader(conn.inputStream)).readText()
+                return org.json.JSONArray(text)
             }
 
-            val code = conn.responseCode
-            val responseStream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val respStr = BufferedReader(InputStreamReader(responseStream)).readText()
+            val conns = supabaseGet("github_connections?user_id=eq.$uid&is_active=eq.true&order=updated_at.desc&limit=1")
+            val connObj = if (conns.length() > 0) conns.optJSONObject(0) else null
 
-            if (code in 200..299) {
-                val json = JSONObject(respStr)
-                val instArray = json.optJSONArray("installations")
-                val instList = mutableListOf<GitHubInstallation>()
-                if (instArray != null) {
-                    for (i in 0 until instArray.length()) {
-                        val obj = instArray.optJSONObject(i)
-                        if (obj != null) {
-                            instList.add(GitHubInstallation.fromJson(obj))
-                        }
-                    }
-                }
+            val currentUser = authManager.currentUserState.value
+            val userProfile = if (connObj != null) {
+                val ghUsername = connObj.optString("github_username", "")
+                GitHubUserProfile(
+                    uid = uid,
+                    email = connObj.optString("email", "").ifBlank { currentUser?.email ?: "GitHub Connected" },
+                    fullName = if (ghUsername.isNotBlank()) "@$ghUsername" else (currentUser?.fullName ?: "GitHub Account"),
+                    avatarUrl = connObj.optString("avatar_url", null) ?: currentUser?.avatarUrl,
+                    githubUsername = ghUsername,
+                    githubUserId = if (connObj.has("github_user_id") && !connObj.isNull("github_user_id")) connObj.optLong("github_user_id") else null,
+                    oauthStatus = "AUTHENTICATED"
+                )
+            } else if (currentUser != null && !currentUser.email.isNullOrBlank()) {
+                GitHubUserProfile(
+                    uid = uid,
+                    email = currentUser.email ?: "GitHub Connected",
+                    fullName = currentUser.fullName?.takeIf { it.isNotBlank() } ?: "GitHub Account",
+                    avatarUrl = currentUser.avatarUrl,
+                    githubUsername = currentUser.fullName,
+                    githubUserId = null,
+                    oauthStatus = "AUTHENTICATED"
+                )
+            } else {
+                null
+            }
 
-                val userProfile = json.optJSONObject("user_profile")?.let {
-                    GitHubUserProfile.fromJson(it)
-                }
+            val reposArr = supabaseGet("github_repositories?user_id=eq.$uid&is_active=eq.true&order=is_selected.desc,updated_at.desc")
+            val reposList = mutableListOf<GitHubRepository>()
+            for (i in 0 until reposArr.length()) {
+                val r = reposArr.optJSONObject(i) ?: continue
+                reposList.add(
+                    GitHubRepository(
+                        id = r.optLong("github_repo_id", (i + 1).toLong()),
+                        name = r.optString("name", ""),
+                        fullName = r.optString("full_name", ""),
+                        isPrivate = r.optBoolean("private", false),
+                        defaultBranch = r.optString("default_branch", "main"),
+                        htmlUrl = r.optString("html_url", null)
+                    )
+                )
+            }
 
-                val status = GitHubAuthorizationStatus(
-                    isAuthenticated = json.optBoolean("is_authenticated", true),
-                    userId = json.optString("user_id", uid),
-                    hasInstallation = json.optBoolean("has_installation", false),
+            val instArr = supabaseGet("github_installations?user_id=eq.$uid&is_active=eq.true")
+            val instList = mutableListOf<GitHubInstallation>()
+            for (i in 0 until instArr.length()) {
+                val inst = instArr.optJSONObject(i) ?: continue
+                instList.add(
+                    GitHubInstallation(
+                        id = inst.optString("id", null),
+                        installationId = inst.optLong("github_installation_id", 0L),
+                        accountId = 0L,
+                        accountLogin = inst.optString("account_login", userProfile?.githubUsername ?: "GitHub"),
+                        accountType = inst.optString("account_type", "User"),
+                        repositorySelection = inst.optString("repository_selection", "selected"),
+                        repositoryCount = reposList.size,
+                        repositories = reposList,
+                        status = "ACTIVE"
+                    )
+                )
+            }
+
+            // If user has a GitHub connection or synced repos without a GitHub App installation row,
+            // surface a virtual installation so the UI displays the authorized repositories.
+            if (instList.isEmpty() && (userProfile != null || reposList.isNotEmpty())) {
+                instList.add(
+                    GitHubInstallation(
+                        id = connObj?.optString("id", null),
+                        installationId = 0L,
+                        accountId = userProfile?.githubUserId ?: 0L,
+                        accountLogin = userProfile?.githubUsername ?: "GitHub",
+                        accountType = "User",
+                        repositorySelection = "selected",
+                        repositoryCount = reposList.size,
+                        repositories = reposList,
+                        status = "ACTIVE"
+                    )
+                )
+            }
+
+            Result.success(
+                GitHubAuthorizationStatus(
+                    isAuthenticated = userProfile != null,
+                    userId = uid,
+                    hasInstallation = instList.isNotEmpty(),
                     installations = instList,
-                    totalRepositories = json.optInt("total_repositories", 0),
+                    totalRepositories = reposList.size,
                     userProfile = userProfile
                 )
-                Result.success(status)
-            } else {
-                Result.failure(Exception("HTTP $code: $respStr"))
-            }
+            )
         } catch (e: Exception) {
             Log.e(TAG, "getStatus error", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Authenticates a separate GitHub account via PAT, saves to Supabase `github_connections`,
+     * fetches the user's repositories from GitHub, and saves them to `github_repositories`.
+     */
+    suspend fun connectGitHubWithToken(pat: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val uid = authManager.currentUserState.value?.id
+            val jwt = authManager.currentUserState.value?.accessToken
+            if (uid.isNullOrBlank() || jwt.isNullOrBlank()) {
+                return@withContext Result.failure(Exception("Not signed in to ALONE"))
+            }
+            val cleanPat = pat.trim()
+            if (cleanPat.isBlank()) {
+                return@withContext Result.failure(Exception("GitHub token cannot be empty"))
+            }
+
+            // 1. Verify token with GitHub /user
+            val ghConn = (URL("https://api.github.com/user").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $cleanPat")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                connectTimeout = 10000
+                readTimeout = 10000
+            }
+            if (ghConn.responseCode !in 200..299) {
+                return@withContext Result.failure(Exception("Invalid GitHub token (HTTP ${ghConn.responseCode})"))
+            }
+            val ghUser = JSONObject(BufferedReader(InputStreamReader(ghConn.inputStream)).readText())
+            val ghUsername = ghUser.optString("login", "")
+            val ghUserId = ghUser.optLong("id", 0L)
+            val ghEmail = ghUser.optString("email", "").ifBlank { null }
+            val ghAvatar = ghUser.optString("avatar_url", "").ifBlank { null }
+
+            val baseUrl = SupabaseAuthManager.DEFAULT_SUPABASE_URL
+            val anonKey = SupabaseAuthManager.DEFAULT_ANON_KEY
+
+            // 2. Deactivate old connections for this user, then insert new github_connections row
+            (URL("$baseUrl/rest/v1/github_connections?user_id=eq.$uid").openConnection() as HttpURLConnection).apply {
+                requestMethod = "PATCH"
+                doOutput = true
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $jwt")
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write("""{"is_active":false}""".toByteArray()) }
+                responseCode
+            }
+
+            val connPayload = JSONObject().apply {
+                put("user_id", uid)
+                put("github_user_id", ghUserId)
+                put("github_username", ghUsername)
+                if (ghEmail != null) put("email", ghEmail)
+                if (ghAvatar != null) put("avatar_url", ghAvatar)
+                put("access_token", cleanPat)
+                put("scope", "repo,read:user")
+                put("is_active", true)
+            }
+            val insertConn = (URL("$baseUrl/rest/v1/github_connections").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $jwt")
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write(connPayload.toString().toByteArray()) }
+            }
+            if (insertConn.responseCode !in 200..299) {
+                return@withContext Result.failure(Exception("Failed to save GitHub connection"))
+            }
+
+            // 3. Fetch repositories from GitHub & save to github_repositories
+            val reposConn = (URL("https://api.github.com/user/repos?sort=updated&per_page=30").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $cleanPat")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                connectTimeout = 10000
+                readTimeout = 10000
+            }
+            if (reposConn.responseCode in 200..299) {
+                val reposArr = org.json.JSONArray(BufferedReader(InputStreamReader(reposConn.inputStream)).readText())
+                // Clear previous repos for user
+                (URL("$baseUrl/rest/v1/github_repositories?user_id=eq.$uid").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "DELETE"
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $jwt")
+                    responseCode
+                }
+                val batch = org.json.JSONArray()
+                for (i in 0 until reposArr.length()) {
+                    val r = reposArr.optJSONObject(i) ?: continue
+                    val fullName = r.optString("full_name", "")
+                    val ownerLogin = r.optJSONObject("owner")?.optString("login", ghUsername) ?: ghUsername
+                    batch.put(JSONObject().apply {
+                        put("user_id", uid)
+                        put("github_repo_id", r.optLong("id", 0L))
+                        put("full_name", fullName)
+                        put("name", r.optString("name", ""))
+                        put("owner", ownerLogin)
+                        put("default_branch", r.optString("default_branch", "main"))
+                        put("private", r.optBoolean("private", false))
+                        put("is_selected", i == 0)
+                        put("is_active", true)
+                        put("html_url", r.optString("html_url", ""))
+                    })
+                }
+                if (batch.length() > 0) {
+                    (URL("$baseUrl/rest/v1/github_repositories").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        setRequestProperty("apikey", anonKey)
+                        setRequestProperty("Authorization", "Bearer $jwt")
+                        setRequestProperty("Content-Type", "application/json")
+                        outputStream.use { it.write(batch.toString().toByteArray()) }
+                        responseCode
+                    }
+                }
+            }
+
+            Result.success(true)
+        } catch (e: Exception) {
+            Log.e(TAG, "connectGitHubWithToken error", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Persists a GitHub App installation_id into Supabase (`github_connections`, `github_installations`)
+     * and syncs authorized repositories from the backend into `github_repositories`.
+     */
+    suspend fun saveInstallationToSupabase(installationId: Long): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val user = authManager.currentUserState.value
+            val uid = user?.id
+            val jwt = user?.accessToken
+            if (uid.isNullOrBlank() || jwt.isNullOrBlank()) {
+                return@withContext Result.failure(Exception("Not signed in to ALONE"))
+            }
+
+            val baseUrl = SupabaseAuthManager.DEFAULT_SUPABASE_URL
+            val anonKey = SupabaseAuthManager.DEFAULT_ANON_KEY
+
+            // 1. Resolve real GitHub username (from avatar_url ID -> api.github.com/user/{id})
+            var ghLogin = user.fullName?.takeIf { it.isNotBlank() } ?: "GitHub User"
+            var ghUserId: Long? = null
+            val avatarIdMatch = Regex("/u/(\\d+)").find(user.avatarUrl ?: "")
+            val extractedId = avatarIdMatch?.groupValues?.getOrNull(1)?.toLongOrNull()
+            if (extractedId != null) {
+                ghUserId = extractedId
+                try {
+                    val ghUserConn = (URL("https://api.github.com/user/$extractedId").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                    }
+                    if (ghUserConn.responseCode in 200..299) {
+                        val ghObj = JSONObject(BufferedReader(InputStreamReader(ghUserConn.inputStream)).readText())
+                        val resolvedLogin = ghObj.optString("login", "")
+                        if (resolvedLogin.isNotBlank()) ghLogin = resolvedLogin
+                    }
+                } catch (_: Exception) { }
+            }
+
+            // 2. Upsert github_connections row for this user
+            val connCheck = (URL("$baseUrl/rest/v1/github_connections?user_id=eq.$uid&is_active=eq.true&limit=1").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $jwt")
+            }
+            val existingConns = if (connCheck.responseCode in 200..299) {
+                org.json.JSONArray(BufferedReader(InputStreamReader(connCheck.inputStream)).readText())
+            } else org.json.JSONArray()
+
+            val storedGhToken = authManager.getGithubProviderToken()
+            val connPayload = JSONObject().apply {
+                put("user_id", uid)
+                if (ghUserId != null) put("github_user_id", ghUserId)
+                put("github_username", ghLogin)
+                if (!user.email.isNullOrBlank()) put("email", user.email)
+                if (!user.avatarUrl.isNullOrBlank()) put("avatar_url", user.avatarUrl)
+                if (!storedGhToken.isNullOrBlank()) put("access_token", storedGhToken)
+                put("scope", "repo,read:user")
+                put("is_active", true)
+            }
+            if (existingConns.length() == 0) {
+                (URL("$baseUrl/rest/v1/github_connections").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $jwt")
+                    setRequestProperty("Content-Type", "application/json")
+                    outputStream.use { it.write(connPayload.toString().toByteArray()) }
+                    responseCode
+                }
+            } else {
+                val existingId = existingConns.optJSONObject(0)?.optString("id", "")
+                if (!existingId.isNullOrBlank()) {
+                    (URL("$baseUrl/rest/v1/github_connections?id=eq.$existingId").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "PATCH"
+                        doOutput = true
+                        setRequestProperty("apikey", anonKey)
+                        setRequestProperty("Authorization", "Bearer $jwt")
+                        setRequestProperty("Content-Type", "application/json")
+                        outputStream.use { it.write(connPayload.toString().toByteArray()) }
+                        responseCode
+                    }
+                }
+            }
+
+            // 2. Upsert github_installations row
+            val instPayload = JSONObject().apply {
+                put("user_id", uid)
+                put("github_installation_id", installationId)
+                put("account_login", ghLogin)
+                put("account_type", "User")
+                put("repository_selection", "selected")
+                put("is_active", true)
+            }
+            (URL("$baseUrl/rest/v1/github_installations?on_conflict=github_installation_id").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $jwt")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "resolution=merge-duplicates")
+                outputStream.use { it.write(instPayload.toString().toByteArray()) }
+                responseCode
+            }
+
+            // 3. Refresh repositories from backend, with fallback to public GitHub API for ghLogin
+            val reposRes = refreshRepositories(installationId)
+            var repos = reposRes.getOrNull() ?: emptyList()
+            if (repos.isEmpty() && ghLogin != "GitHub User") {
+                try {
+                    val pubConn = (URL("https://api.github.com/users/$ghLogin/repos?sort=updated&per_page=30").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                    }
+                    if (pubConn.responseCode in 200..299) {
+                        val arr = org.json.JSONArray(BufferedReader(InputStreamReader(pubConn.inputStream)).readText())
+                        val parsed = mutableListOf<GitHubRepository>()
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { parsed.add(GitHubRepository.fromJson(it)) }
+                        }
+                        repos = parsed
+                    }
+                } catch (_: Exception) { }
+            }
+            if (repos.isNotEmpty()) {
+                (URL("$baseUrl/rest/v1/github_repositories?user_id=eq.$uid").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "DELETE"
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $jwt")
+                    responseCode
+                }
+                val batch = org.json.JSONArray()
+                repos.forEachIndexed { idx, r ->
+                    batch.put(JSONObject().apply {
+                        put("user_id", uid)
+                        put("installation_id", installationId)
+                        put("github_repo_id", r.id)
+                        put("full_name", r.fullName)
+                        put("name", r.name)
+                        put("owner", r.fullName.substringBefore("/", ghLogin))
+                        put("default_branch", r.defaultBranch)
+                        put("private", r.isPrivate)
+                        put("is_selected", idx == 0)
+                        put("is_active", true)
+                        put("html_url", r.htmlUrl ?: "")
+                    })
+                }
+                (URL("$baseUrl/rest/v1/github_repositories").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $jwt")
+                    setRequestProperty("Content-Type", "application/json")
+                    outputStream.use { it.write(batch.toString().toByteArray()) }
+                    responseCode
+                }
+            }
+
+            Result.success(true)
+        } catch (e: Exception) {
+            Log.e(TAG, "saveInstallationToSupabase error", e)
             Result.failure(e)
         }
     }
