@@ -31,3 +31,9 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+node_modules/
+.vercel/
+*.pem
+*.p12
+*.apk
+*.aab

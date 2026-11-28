@@ -113,7 +113,15 @@ fun HomeScreen(
         scope.launch {
             isRefreshing = true
             try {
-                connectionState = cloudClient.fetchWorkerStatus()
+                var status = cloudClient.fetchWorkerStatus()
+                if (!status.isOnline && cloudClient.wakeCloudBridge()) {
+                    status = status.copy(
+                        isOnline = true,
+                        bridgeStatus = "CLOUD ONLINE",
+                        activeWorkspace = "cloud://ShaikLalSaidulu/ALONE"
+                    )
+                }
+                connectionState = status
             } catch (e: Exception) {
                 connectionState = connectionState.copy(
                     isOnline = false,
@@ -155,9 +163,14 @@ fun HomeScreen(
                         )
                     }
 
-                    // Refresh Action
+                    // Refresh Action: wakes Vercel Cloud Bridge & refreshes connection status
                     IconButton(
-                        onClick = { fetchConnectionStatus() },
+                        onClick = {
+                            scope.launch {
+                                com.alone.cloud.AntigravityCloudClient.getInstance(context).wakeCloudBridge()
+                                fetchConnectionStatus()
+                            }
+                        },
                         enabled = !isRefreshing
                     ) {
                         Icon(

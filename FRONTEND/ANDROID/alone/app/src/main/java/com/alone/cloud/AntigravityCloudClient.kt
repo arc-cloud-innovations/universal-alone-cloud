@@ -795,6 +795,26 @@ class AntigravityCloudClient private constructor(private val appContext: Context
     /**
      * Triggers Supabase + Vercel Cloud Automation execution for a task when the macOS host is closed/offline.
      */
+    suspend fun wakeCloudBridge(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("https://aloneengine.vercel.app/v1/cloud/bridge/ping")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 8000
+                readTimeout = 8000
+            }
+            conn.outputStream.use { it.write("{}".toByteArray()) }
+            val code = conn.responseCode
+            Log.i(TAG, "wakeCloudBridge() -> HTTP $code")
+            code in 200..299
+        } catch (e: Exception) {
+            Log.e(TAG, "wakeCloudBridge() failed: ${e.message}")
+            false
+        }
+    }
+
     suspend fun triggerCloudExecution(taskId: String): Boolean = withContext(Dispatchers.IO) {
         try {
             val token = userBearerToken()

@@ -396,29 +396,41 @@ class GitHubAuthorizationApi(private val context: Context) {
                 put("scope", "repo,read:user")
                 put("is_active", true)
             }
-            if (existingConns.length() == 0) {
-                (URL("$baseUrl/rest/v1/github_connections").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    setRequestProperty("apikey", anonKey)
-                    setRequestProperty("Authorization", "Bearer $jwt")
-                    setRequestProperty("Content-Type", "application/json")
-                    outputStream.use { it.write(connPayload.toString().toByteArray()) }
-                    responseCode
+            (URL("$baseUrl/rest/v1/github_connections?on_conflict=user_id").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $jwt")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "resolution=merge-duplicates")
+                outputStream.use { it.write(connPayload.toString().toByteArray()) }
+                responseCode
+            }
+
+            // Sync GitHub fields into public.profiles
+            val profilePatch = JSONObject().apply {
+                put("auth_provider", "github")
+                if (ghUserId != null) put("github_user_id", ghUserId)
+                put("github_username", ghLogin)
+                put("github_display_name", ghLogin)
+                if (!user.email.isNullOrBlank()) {
+                    put("email", user.email)
+                    put("github_email", user.email)
                 }
-            } else {
-                val existingId = existingConns.optJSONObject(0)?.optString("id", "")
-                if (!existingId.isNullOrBlank()) {
-                    (URL("$baseUrl/rest/v1/github_connections?id=eq.$existingId").openConnection() as HttpURLConnection).apply {
-                        requestMethod = "PATCH"
-                        doOutput = true
-                        setRequestProperty("apikey", anonKey)
-                        setRequestProperty("Authorization", "Bearer $jwt")
-                        setRequestProperty("Content-Type", "application/json")
-                        outputStream.use { it.write(connPayload.toString().toByteArray()) }
-                        responseCode
-                    }
+                if (!user.avatarUrl.isNullOrBlank()) {
+                    put("avatar_url", user.avatarUrl)
+                    put("github_avatar_url", user.avatarUrl)
                 }
+                if (!storedGhToken.isNullOrBlank()) put("github_access_token", storedGhToken)
+            }
+            (URL("$baseUrl/rest/v1/profiles?id=eq.$uid").openConnection() as HttpURLConnection).apply {
+                requestMethod = "PATCH"
+                doOutput = true
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $jwt")
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write(profilePatch.toString().toByteArray()) }
+                responseCode
             }
 
             // 2. Upsert github_installations row

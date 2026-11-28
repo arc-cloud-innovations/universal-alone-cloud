@@ -646,7 +646,8 @@ class AloneDigitalAssistantController private constructor(private val appContext
                     launch {
                         kotlinx.coroutines.delay(12_000L)
                         val (st, _) = cloudClient.getTaskStatus(taskId)
-                        if (st in listOf("PENDING", "CREATED")) {
+                        val macStillOnline = cloudClient.fetchWorkerStatus().isOnline
+                        if (st in listOf("PENDING", "CREATED") || (st in listOf("RUNNING", "IN_PROGRESS") && !macStillOnline)) {
                             cloudClient.triggerCloudExecution(taskId)
                         }
                         Unit
