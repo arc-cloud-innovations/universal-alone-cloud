@@ -244,7 +244,7 @@ async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
                     token = str(conns[0]["access_token"]).strip()
                 if conns[0].get("github_username"):
                     username = str(conns[0]["github_username"]).strip()
-            repos = await sb.select("github_repositories", f"user_id=eq.{user_id}&is_active=eq.true&order=updated_at.desc&limit=1")
+            repos = await sb.select("github_repositories", f"user_id=eq.{user_id}&is_active=eq.true&order=is_selected.desc,updated_at.desc&limit=1")
             if repos:
                 if repos[0].get("full_name"):
                     repo = str(repos[0]["full_name"]).strip()

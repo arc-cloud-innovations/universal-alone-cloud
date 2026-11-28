@@ -37,3 +37,4 @@ node_modules/
 *.p12
 *.apk
 *.aab
+.build/
