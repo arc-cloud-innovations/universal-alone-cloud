@@ -227,5 +227,8 @@ fun AloneSettingsNavigation(
                 onNavigateBack = handleBack
             )
         }
+        composable("antigravity_settings") {
+            com.alone.cloud.AloneCloudScreen()
+        }
     }
 }

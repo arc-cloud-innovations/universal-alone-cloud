@@ -159,6 +159,27 @@ class GitHubAuthorizationApi(private val context: Context) {
                     )
                 )
             }
+            if (reposList.isEmpty()) {
+                val ghTok = connObj?.optString("access_token", "")?.takeIf { it.isNotBlank() }
+                    ?: authManager.getGithubProviderToken()
+                if (!ghTok.isNullOrBlank()) {
+                    try {
+                        val ghConn = (URL("https://api.github.com/user/repos?sort=updated&per_page=30").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            setRequestProperty("Authorization", "Bearer $ghTok")
+                            setRequestProperty("Accept", "application/vnd.github+json")
+                            connectTimeout = 8000
+                            readTimeout = 8000
+                        }
+                        if (ghConn.responseCode in 200..299) {
+                            val arr = org.json.JSONArray(BufferedReader(InputStreamReader(ghConn.inputStream)).readText())
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.let { reposList.add(GitHubRepository.fromJson(it)) }
+                            }
+                        }
+                    } catch (_: Exception) { }
+                }
+            }
 
             val instArr = supabaseGet("github_installations?user_id=eq.$uid&is_active=eq.true")
             val instList = mutableListOf<GitHubInstallation>()

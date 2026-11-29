@@ -289,7 +289,7 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
     delete_m = _re.search(r"(?:delete|remove|rm)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
     create_branch_m = _re.search(r"(?:create|make|new)\s+(?:a\s+)?branch\s+(?:named|called)?\s*([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
     create_issue_m = _re.search(r"(?:create|open|file)\s+(?:a\s+)?(?:github\s+)?issue\s*[:\-]?\s*(.+)", goal, _re.IGNORECASE)
-    deploy_m = _re.search(r"(?:deploy|push|sync)\s+.*?(?:into|to)\s+(?:the\s+)?(?:authorized\s+repository\s+(?:of\s+)?)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
+    deploy_m = _re.search(r"(?:deploy|push|sync)\s+[\s\S]*?(?:into|to)\s+(?:the\s+)?(?:authorized\s+repository\s+(?:of\s+)?)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
 
     try:
         async with _httpx.AsyncClient(timeout=12.0) as client:

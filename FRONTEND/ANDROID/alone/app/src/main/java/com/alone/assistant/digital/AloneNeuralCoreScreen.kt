@@ -876,6 +876,17 @@ fun AloneNeuralCoreScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (!uiState.githubAccountLabel.isNullOrBlank() || !uiState.activeGitHubRepo.isNullOrBlank()) {
+                                    Text(
+                                        text = listOfNotNull(
+                                            uiState.githubAccountLabel?.let { "GitHub: $it" },
+                                            uiState.activeGitHubRepo
+                                        ).joinToString(" • "),
+                                        color = Color(0xFF38BDF8),
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
+                                }
                                 if (!uiState.lastActionBanner.isNullOrBlank()) {
                                     Surface(
                                         color = Color(0x3300E5FF),

@@ -203,6 +203,17 @@ fun AloneSettingsHomeScreen(
 
                     SettingsDivider()
 
+                    // 5. Antigravity CLI & Signed Account
+                    DarkSettingRow(
+                        flaticon = FlaticonIcons.Sparkles,
+                        title = "Antigravity Settings",
+                        subtitle = "Antigravity CLI v1.5.17 • Signed Account & Bridge",
+                        accentTint = Color(0xFF38BDF8),
+                        onClick = { onNavigate("antigravity_settings") }
+                    )
+
+                    SettingsDivider()
+
                     // 4. Permissions settings option
                     DarkSettingRow(
                         flaticon = FlaticonIcons.ShieldCheck,

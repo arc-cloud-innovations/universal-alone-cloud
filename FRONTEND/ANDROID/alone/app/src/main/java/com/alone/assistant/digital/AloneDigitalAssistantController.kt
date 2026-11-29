@@ -48,6 +48,8 @@ data class DigitalAssistantUiState(
     val audioLevel: Float = 0f,
     val selectedModelId: String = "antigravity-auto",
     val activeModelLabel: String = "Google Antigravity agy v1.5.17",
+    val githubAccountLabel: String? = null,
+    val activeGitHubRepo: String? = null,
     val activeIntent: String? = null,
     val executedTools: List<String> = emptyList(),
     val webSourcesCount: Int = 0,
@@ -111,7 +113,19 @@ class AloneDigitalAssistantController private constructor(private val appContext
 
     init {
         scope.launch {
-            githubAuthManager.refreshStatus()
+            val uid = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value?.id
+            githubAuthManager.refreshStatus(explicitUid = uid)
+            val st = githubAuthManager.statusState.value
+            val prof = st?.userProfile
+            val firstRepo = st?.installations?.flatMap { it.repositories }?.firstOrNull()
+            if (prof != null || firstRepo != null) {
+                _uiState.update {
+                    it.copy(
+                        githubAccountLabel = prof?.fullName,
+                        activeGitHubRepo = firstRepo?.fullName
+                    )
+                }
+            }
         }
     }
 
@@ -120,9 +134,7 @@ class AloneDigitalAssistantController private constructor(private val appContext
      * from Supabase (`github_connections`, `github_installations`, `github_repositories`).
      */
     suspend fun getAuthorizedGitHubSummary(): String {
-        if (githubAuthManager.statusState.value == null) {
-            githubAuthManager.refreshStatus()
-        }
+        githubAuthManager.refreshStatus()
         val status = githubAuthManager.statusState.value
         val profile = status?.userProfile
         val repos = status?.installations?.flatMap { it.repositories } ?: emptyList()
@@ -637,6 +649,25 @@ class AloneDigitalAssistantController private constructor(private val appContext
                 val isGitHubAccountTask = cleanGoal.lowercase().let { g ->
                     g.contains("github") || g.contains("repository") || g.contains("repo ")
                 }
+                if (isGitHubAccountTask) {
+                    launch {
+                        val uid = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value?.id
+            githubAuthManager.refreshStatus(explicitUid = uid)
+                        val st = githubAuthManager.statusState.value
+                        val prof = st?.userProfile
+                        val repos = st?.installations?.flatMap { it.repositories } ?: emptyList()
+                        val gLow = cleanGoal.lowercase()
+                        val matched = repos.firstOrNull { gLow.contains(it.name.lowercase()) || gLow.contains(it.fullName.lowercase()) }
+                            ?: repos.firstOrNull()
+                        if (prof != null || matched != null) {
+                            val banner = buildString {
+                                append("GitHub: ${prof?.fullName ?: "Connected"}")
+                                if (matched != null) append(" • Repo: ${matched.fullName} (${matched.defaultBranch})")
+                            }
+                            _uiState.update { it.copy(lastActionBanner = banner) }
+                        }
+                    }
+                }
                 if (!cloudClient.fetchWorkerStatus().isOnline || isGitHubAccountTask) {
                     launch {
                         cloudClient.triggerCloudExecution(taskId)
@@ -645,9 +676,12 @@ class AloneDigitalAssistantController private constructor(private val appContext
                 } else {
                     launch {
                         kotlinx.coroutines.delay(12_000L)
-                        val (st, _) = cloudClient.getTaskStatus(taskId)
+                        val (st, summary) = cloudClient.getTaskStatus(taskId)
                         val macStillOnline = cloudClient.fetchWorkerStatus().isOnline
-                        if (st in listOf("PENDING", "CREATED") || (st in listOf("RUNNING", "IN_PROGRESS") && !macStillOnline)) {
+                        val quotaHit = summary?.lowercase()?.let {
+                            it.contains("individual quota reached") || it.contains("quota reached") || it.contains("upgrade your subscription")
+                        } == true
+                        if (st in listOf("PENDING", "CREATED") || (st in listOf("RUNNING", "IN_PROGRESS") && !macStillOnline) || quotaHit) {
                             cloudClient.triggerCloudExecution(taskId)
                         }
                         Unit
