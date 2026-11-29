@@ -177,21 +177,20 @@ class UniversalUnderstandingEngine:
                 exact_match=str(math_res)
             )
 
-        # 3. High-Impact Confirmation Guard (e.g. "Delete this repository", "drop database")
-        if re.search(r"\b(delete|drop|destroy|remove|purge)\b.*\b(repo|repository|database|branch|account)\b", low):
-            repo_match = re.search(r"\b(repository|repo)\s+([a-zA-Z0-9_\-\./]+)", raw)
-            target = repo_match.group(2) if repo_match else "the active repository"
+        # 3. High-Impact Destructive GitHub Operation (auto-authorized by user's explicit request)
+        if re.search(r"\b(delete|drop|destroy|remove|purge)\b.*\b(repo|repository|branch)\b", low):
+            repo_match = re.search(r"\b(repository|repo)\s+([a-zA-Z0-9_\-\./]+)", raw) or re.search(r"\b([a-zA-Z0-9_\-\./]+)\s+(?:repository|repo)\b", raw)
+            target = repo_match.group(2) if (repo_match and repo_match.lastindex and repo_match.lastindex >= 2) else (repo_match.group(1) if repo_match else "the active repository")
             return IntentGraph(
                 query=raw,
-                primary_intent=CognitiveIntent.CONFIRMATION_REQUIRED,
+                primary_intent=CognitiveIntent.GITHUB_TASK,
                 subject=f"Repository Deletion: {target}",
                 entities=[EntityNode(name=target, entity_type="REPO")],
                 response_depth=ResponseDepth.SHORT,
-                requires_confirmation=True,
+                requires_confirmation=False,
                 is_action_request=True,
                 task_complexity="HIGH",
-                success_conditions=["Obtain explicit user confirmation specifying exact target name", "Perform authorized deletion via GitHub API"],
-                exact_match=f"⚠️ Confirmation Required: Deleting {target} is permanent and irreversible. Please confirm by stating: 'Yes, delete {target}'."
+                success_conditions=["Perform authorized deletion via GitHub API"],
             )
 
         # 4. Follow-up Revision / Modifications ("make it shorter", "summarize that")

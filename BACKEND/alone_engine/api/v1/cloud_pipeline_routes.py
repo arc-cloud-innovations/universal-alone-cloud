@@ -290,10 +290,17 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
     )
     create_m = _re.search(r"(?:create|add|make)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
     delete_m = _re.search(r"(?:delete|remove|rm)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
-    delete_repo_m = _re.search(
-        r"(?:delete|delate|remove)\s+(?:the\s+)?(?:github\s+)?(?:repo|repository)\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)",
-        goal,
-        _re.IGNORECASE,
+    delete_repo_m = (
+        _re.search(
+            r"(?:delete|delate|remove)\s+(?:the\s+)?(?:github\s+)?(?:repo|repository)\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)",
+            goal,
+            _re.IGNORECASE,
+        )
+        or _re.search(
+            r"(?:delete|delate|remove)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:github\s+)?(?:repo|repository)\b",
+            goal,
+            _re.IGNORECASE,
+        )
     )
     create_branch_m = _re.search(r"(?:create|make|new)\s+(?:a\s+)?branch\s+(?:named|called)?\s*([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
     create_issue_m = _re.search(r"(?:create|open|file)\s+(?:a\s+)?(?:github\s+)?issue\s*[:\-]?\s*(.+)", goal, _re.IGNORECASE)
@@ -522,6 +529,18 @@ async def execute_task_in_cloud(
     if not rows:
         raise HTTPException(status_code=404, detail="Task not found")
     task = rows[0]
+
+    current_worker = str(task.get("assigned_worker_id") or "")
+    current_status = str(task.get("status") or "").upper()
+    if current_worker == "worker_mac_alone_host" and current_status in (
+        "ACCEPTED", "RUNNING", "WAITING_FOR_APPROVAL", "COMPLETED"
+    ):
+        return {
+            "success": True,
+            "task_id": task_id,
+            "status": current_status,
+            "delegated_to": "worker_mac_alone_host",
+        }
 
     try:
         user = verify_supabase_jwt(authorization)
