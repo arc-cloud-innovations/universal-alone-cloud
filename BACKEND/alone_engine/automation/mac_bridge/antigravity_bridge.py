@@ -27,12 +27,12 @@ logger = logging.getLogger("alone_antigravity_bridge")
 
 
 class AntigravityBridge:
-    """Core bridge instance for macOS connecting ALONE directly to agy (ACP + stream-json)."""
+    """Core bridge instance (macOS & Linux) connecting ALONE directly to agy (ACP + stream-json)."""
 
     _instance: Optional["AntigravityBridge"] = None
 
     def __init__(self, workspace_path: Optional[str] = None):
-        root = workspace_path or "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE"
+        root = workspace_path or os.getenv("ALONE_WORKSPACE_DIR") or os.getcwd()
         self.workspace_manager = AntigravityWorkspaceManager(authorized_roots=[root])
         self.permission_manager = AntigravityPermissionManager()
         self.session_manager = AntigravitySessionManager()

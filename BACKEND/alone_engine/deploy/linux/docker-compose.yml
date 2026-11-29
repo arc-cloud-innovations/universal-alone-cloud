@@ -1,0 +1,41 @@
+version: "3.9"
+
+# =============================================================================
+# ALONE Antigravity Cloud Worker — Docker Compose
+# Usage:
+#   cp .env.example .env        # fill in your secrets
+#   docker compose up -d        # start worker in background
+#   docker compose logs -f      # tail logs
+#   docker compose down         # stop
+# =============================================================================
+
+services:
+  alone-worker:
+    build:
+      context: ../..              # repo root (two levels up from deploy/linux/)
+      dockerfile: deploy/linux/Dockerfile
+    image: alone-agy-worker:latest
+    container_name: alone-agy-worker
+    restart: always
+
+    environment:
+      # ── Cross-platform paths (no macOS refs) ──────────────────────────────
+      ALONE_WORKSPACE_DIR: /alone_engine
+      ALONE_WORKSPACES_ROOT: /alone_workspaces
+      ALONE_BACKEND_URL: https://aloneengine.vercel.app
+
+      # ── Secrets: set via .env file or inline here ─────────────────────────
+      # SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      # AGY_API_KEY: ${AGY_API_KEY}
+
+    env_file:
+      - ../../.env               # repo-root .env (optional, ignored if missing)
+
+    volumes:
+      - alone_workspaces:/alone_workspaces     # per-user repo checkouts persist
+
+    # Expose no ports — worker connects outbound only (Supabase, Vercel)
+
+volumes:
+  alone_workspaces:
+    driver: local

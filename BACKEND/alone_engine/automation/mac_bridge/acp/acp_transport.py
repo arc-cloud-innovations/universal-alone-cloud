@@ -14,9 +14,10 @@ class AcpProcessManager:
     """Manages `agy acp --stdio` child process lifecycle with isolated stderr."""
 
     DEFAULT_PATHS = [
-        "/Users/revengecompany/.local/bin/agy",
-        "/Users/revengecompany/.gemini/bin/agy",
+        os.path.expanduser("~/.local/bin/agy"),
+        os.path.expanduser("~/.gemini/bin/agy"),
         "/usr/local/bin/agy",
+        "/usr/bin/agy",
     ]
 
     def __init__(self, workspace_path: str, dangerously_skip_permissions: bool = False):

@@ -12,13 +12,13 @@ from typing import Dict, List, Optional
 class AntigravityWorkspaceManager:
     """Controls authorized project directories and working copy state."""
 
-    DEFAULT_WORKSPACE = "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE"
+    DEFAULT_WORKSPACE = os.getenv("ALONE_WORKSPACE_DIR") or os.getcwd()
 
     def __init__(self, authorized_roots: Optional[List[str]] = None):
         self._authorized_roots = [
             os.path.abspath(r) for r in (authorized_roots or [self.DEFAULT_WORKSPACE])
         ]
-        self._active_workspace = self.DEFAULT_WORKSPACE
+        self._active_workspace = self._authorized_roots[0] if self._authorized_roots else self.DEFAULT_WORKSPACE
 
     @property
     def active_workspace(self) -> str:

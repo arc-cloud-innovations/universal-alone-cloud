@@ -13,7 +13,9 @@ import logging
 import os
 import platform
 import re
+import shutil
 import signal
+import subprocess
 import sys
 import time
 from typing import Any, Dict, List, Optional
@@ -400,14 +402,15 @@ class AntigravityCloudDaemon:
 
     async def check_cli_health(self) -> Dict[str, Any]:
         """Queries local Antigravity CLI status & version."""
+        default_agy = shutil.which("agy") or os.path.expanduser("~/.local/bin/agy")
         try:
             return await self.bridge.health_monitor.check_health()
         except Exception as e:
             logger.warning(f"Error checking agy health: {e}")
             return {
-                "cli_installed": True,
-                "cli_version": "1.5.14",
-                "executable": "/Users/revengecompany/.local/bin/agy",
+                "cli_installed": os.path.exists(default_agy),
+                "cli_version": "1.5.20",
+                "executable": default_agy,
                 "process_running": True,
             }
 
@@ -415,19 +418,22 @@ class AntigravityCloudDaemon:
         """Upserts worker registration and live heartbeat into Supabase."""
         health = await self.check_cli_health()
         owner_uid = await self._resolve_owner_user_id()
+        default_agy = shutil.which("agy") or os.path.expanduser("~/.local/bin/agy")
+        host_label = f"{platform.system()} ({platform.machine()})"
+        device_id = f"{platform.system().lower()}_alone_host"
         payload = {
             "worker_id": WORKER_ID,
             "user_id": owner_uid,
-            "host_name": "macOS (Apple Silicon / Darwin)",
+            "host_name": host_label,
             "os_platform": f"{platform.system()} {platform.machine()}",
-            "agy_cli_version": health.get("cli_version", "1.5.17"),
+            "agy_cli_version": health.get("cli_version", "1.5.20"),
             "active_workspace": self.bridge.workspace_manager.active_workspace,
             "status": status,
             "last_heartbeat": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "metadata": {
                 "active_task_id": self.current_task_id,
                 "cli_installed": health.get("cli_installed", True),
-                "executable": health.get("executable", "/Users/revengecompany/.local/bin/agy"),
+                "executable": health.get("executable", default_agy),
                 "workspace_branches": self.bridge.workspace_manager.get_git_status().get("branch", "main"),
             },
         }
@@ -439,7 +445,7 @@ class AntigravityCloudDaemon:
                     await self.coordinator.register_connection(
                         connection_id=CONNECTION_ID,
                         user_id=owner_uid,
-                        device_id="mac_alone_host",
+                        device_id=device_id,
                         worker_id=WORKER_ID,
                         capabilities=["agy-acp", "stream-json", "git", "gradle"],
                         workspaces=[{
@@ -582,6 +588,39 @@ class AntigravityCloudDaemon:
             logger.warning(f"Failed to configure GitHub SSH key for user {user_id}: {e}")
         return None
 
+    async def _prepare_user_repo_workspace(self, user_id: Optional[str], fallback_ws: str) -> str:
+        """On Linux / headless workers (or when ALONE_WORKSPACES_ROOT is set), clones/pulls the user's authorized GitHub repo via SSH."""
+        if not user_id or (platform.system() == "Darwin" and not os.getenv("ALONE_WORKSPACES_ROOT")):
+            return fallback_ws
+        try:
+            url = (
+                f"{self.supabase_url}/rest/v1/github_repositories"
+                f"?user_id=eq.{user_id}&is_active=eq.true&order=is_selected.desc,updated_at.desc&limit=1"
+            )
+            resp = await self.client.get(url, headers=self.headers)
+            if resp.status_code != 200 or not resp.json():
+                return fallback_ws
+            repo_row = resp.json()[0]
+            full_name = str(repo_row.get("full_name") or "").strip()
+            branch = str(repo_row.get("default_branch") or "main").strip()
+            if not full_name or "/" not in full_name:
+                return fallback_ws
+            ws_root = os.getenv("ALONE_WORKSPACES_ROOT", "/tmp/alone_workspaces")
+            target_dir = os.path.join(ws_root, user_id[:8], full_name.split("/")[-1])
+            os.makedirs(os.path.dirname(target_dir), exist_ok=True)
+            ssh_url = f"git@github.com:{full_name}.git"
+            if os.path.isdir(os.path.join(target_dir, ".git")):
+                subprocess.run(["git", "-C", target_dir, "fetch", "origin"], check=False, timeout=30)
+                subprocess.run(["git", "-C", target_dir, "checkout", branch], check=False, timeout=15)
+                subprocess.run(["git", "-C", target_dir, "pull", "--ff-only", "origin", branch], check=False, timeout=30)
+            else:
+                subprocess.run(["git", "clone", "--branch", branch, ssh_url, target_dir], check=True, timeout=60)
+            logger.info(f"Prepared SSH workspace for {full_name}@{branch} at {target_dir}")
+            return target_dir
+        except Exception as e:
+            logger.warning(f"Dynamic SSH workspace checkout skipped ({e}); using {fallback_ws}")
+            return fallback_ws
+
     _QUOTA_PATTERNS = (
         "individual quota reached",
         "quota reached",
@@ -612,6 +651,7 @@ class AntigravityCloudDaemon:
         active_ws = self.bridge.workspace_manager.active_workspace
         task_user_id = task.get("user_id") or await self._resolve_owner_user_id()
         await self._configure_github_ssh_for_user(task_user_id)
+        active_ws = await self._prepare_user_repo_workspace(task_user_id, active_ws)
         conv_id = task.get("agent_session_id") or task.get("project_id") or "alone-default-conv"
         dual_bundle: Optional[Dict[str, Any]] = None
 
@@ -659,12 +699,13 @@ class AntigravityCloudDaemon:
 
             # Emit task started event & initial checkpoint
             seq += 1
+            host_os = platform.system()
             await self.record_event(
                 task_id=task_id,
                 seq=seq,
                 event_type="TASK_ACCEPTED",
-                message="Antigravity worker claimed task on macOS host",
-                data={"host": "macOS", "workspace": active_ws, "sequence_number": seq},
+                message=f"Antigravity worker claimed task on {host_os} host",
+                data={"host": host_os, "workspace": active_ws, "sequence_number": seq},
             )
             try:
                 await self.orchestrator.save_checkpoint(

@@ -28,7 +28,7 @@ from automation.schemas.automation_models import (
 
 logger = logging.getLogger("alone_task_manager")
 
-WORKSPACE_ROOT = "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE"
+WORKSPACE_ROOT = os.getenv("ALONE_WORKSPACE_DIR") or os.getcwd()
 ANDROID_DIR = os.path.join(WORKSPACE_ROOT, "FRONTEND/ANDROID/alone")
 
 

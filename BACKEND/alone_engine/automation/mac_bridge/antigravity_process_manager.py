@@ -28,9 +28,10 @@ class AntigravityProcessManager:
     """Manages the lifecycle of continuous agy headless process sessions."""
 
     DEFAULT_PATHS = [
-        "/Users/revengecompany/.local/bin/agy",
-        "/Users/revengecompany/.gemini/bin/agy",
+        os.path.expanduser("~/.local/bin/agy"),
+        os.path.expanduser("~/.gemini/bin/agy"),
         "/usr/local/bin/agy",
+        "/usr/bin/agy",
     ]
 
     def __init__(self, workspace_path: str):
