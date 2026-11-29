@@ -119,65 +119,77 @@ class GitHubAuthorizationApi(private val context: Context) {
             val connObj = if (conns.length() > 0) conns.optJSONObject(0) else null
 
             val currentUser = authManager.currentUserState.value
-            val userProfile = if (connObj != null) {
-                val ghUsername = connObj.optString("github_username", "")
-                GitHubUserProfile(
-                    uid = uid,
-                    email = connObj.optString("email", "").ifBlank { currentUser?.email ?: "GitHub Connected" },
-                    fullName = if (ghUsername.isNotBlank()) "@$ghUsername" else (currentUser?.fullName ?: "GitHub Account"),
-                    avatarUrl = connObj.optString("avatar_url", null) ?: currentUser?.avatarUrl,
-                    githubUsername = ghUsername,
-                    githubUserId = if (connObj.has("github_user_id") && !connObj.isNull("github_user_id")) connObj.optLong("github_user_id") else null,
-                    oauthStatus = "AUTHENTICATED"
-                )
-            } else if (currentUser != null && !currentUser.email.isNullOrBlank()) {
-                GitHubUserProfile(
-                    uid = uid,
-                    email = currentUser.email ?: "GitHub Connected",
-                    fullName = currentUser.fullName?.takeIf { it.isNotBlank() } ?: "GitHub Account",
-                    avatarUrl = currentUser.avatarUrl,
-                    githubUsername = currentUser.fullName,
-                    githubUserId = null,
-                    oauthStatus = "AUTHENTICATED"
-                )
-            } else {
-                null
+            val directGhToken = authManager.getGithubProviderToken()
+                ?: connObj?.optString("access_token", "")?.takeIf { it.isNotBlank() }
+
+            var userProfile: GitHubUserProfile? = null
+            val reposList = mutableListOf<GitHubRepository>()
+
+            if (!directGhToken.isNullOrBlank()) {
+                try {
+                    val uConn = (URL("https://api.github.com/user").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("Authorization", "Bearer $directGhToken")
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                    }
+                    if (uConn.responseCode in 200..299) {
+                        val uObj = JSONObject(BufferedReader(InputStreamReader(uConn.inputStream)).readText())
+                        val login = uObj.optString("login", "")
+                        userProfile = GitHubUserProfile(
+                            uid = uid,
+                            email = uObj.optString("email", "").ifBlank { currentUser?.email ?: "GitHub Connected" },
+                            fullName = if (login.isNotBlank()) "@$login" else (currentUser?.fullName ?: "GitHub Account"),
+                            avatarUrl = uObj.optString("avatar_url", null),
+                            githubUsername = login,
+                            githubUserId = uObj.optLong("id", 0L),
+                            oauthStatus = "AUTHENTICATED"
+                        )
+                    }
+                } catch (_: Exception) { }
+
+                try {
+                    val rConn = (URL("https://api.github.com/user/repos?sort=updated&per_page=30").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("Authorization", "Bearer $directGhToken")
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                    }
+                    if (rConn.responseCode in 200..299) {
+                        val arr = org.json.JSONArray(BufferedReader(InputStreamReader(rConn.inputStream)).readText())
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { reposList.add(GitHubRepository.fromJson(it)) }
+                        }
+                    }
+                } catch (_: Exception) { }
             }
 
-            val reposArr = supabaseGet("github_repositories?user_id=eq.$uid&is_active=eq.true&order=is_selected.desc,updated_at.desc")
-            val reposList = mutableListOf<GitHubRepository>()
-            for (i in 0 until reposArr.length()) {
-                val r = reposArr.optJSONObject(i) ?: continue
-                reposList.add(
-                    GitHubRepository(
-                        id = r.optLong("github_repo_id", (i + 1).toLong()),
-                        name = r.optString("name", ""),
-                        fullName = r.optString("full_name", ""),
-                        isPrivate = r.optBoolean("private", false),
-                        defaultBranch = r.optString("default_branch", "main"),
-                        htmlUrl = r.optString("html_url", null)
+            if (userProfile == null) {
+                userProfile = if (connObj != null) {
+                    val ghUsername = connObj.optString("github_username", "")
+                    GitHubUserProfile(
+                        uid = uid,
+                        email = connObj.optString("email", "").ifBlank { currentUser?.email ?: "GitHub Connected" },
+                        fullName = if (ghUsername.isNotBlank()) "@$ghUsername" else (currentUser?.fullName ?: "GitHub Account"),
+                        avatarUrl = connObj.optString("avatar_url", null) ?: currentUser?.avatarUrl,
+                        githubUsername = ghUsername,
+                        githubUserId = if (connObj.has("github_user_id") && !connObj.isNull("github_user_id")) connObj.optLong("github_user_id") else null,
+                        oauthStatus = "AUTHENTICATED"
                     )
-                )
-            }
-            if (reposList.isEmpty()) {
-                val ghTok = connObj?.optString("access_token", "")?.takeIf { it.isNotBlank() }
-                    ?: authManager.getGithubProviderToken()
-                if (!ghTok.isNullOrBlank()) {
-                    try {
-                        val ghConn = (URL("https://api.github.com/user/repos?sort=updated&per_page=30").openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            setRequestProperty("Authorization", "Bearer $ghTok")
-                            setRequestProperty("Accept", "application/vnd.github+json")
-                            connectTimeout = 8000
-                            readTimeout = 8000
-                        }
-                        if (ghConn.responseCode in 200..299) {
-                            val arr = org.json.JSONArray(BufferedReader(InputStreamReader(ghConn.inputStream)).readText())
-                            for (i in 0 until arr.length()) {
-                                arr.optJSONObject(i)?.let { reposList.add(GitHubRepository.fromJson(it)) }
-                            }
-                        }
-                    } catch (_: Exception) { }
+                } else if (currentUser != null && !currentUser.email.isNullOrBlank()) {
+                    GitHubUserProfile(
+                        uid = uid,
+                        email = currentUser.email ?: "GitHub Connected",
+                        fullName = currentUser.fullName?.takeIf { it.isNotBlank() } ?: "GitHub Account",
+                        avatarUrl = currentUser.avatarUrl,
+                        githubUsername = currentUser.fullName,
+                        githubUserId = null,
+                        oauthStatus = "AUTHENTICATED"
+                    )
+                } else {
+                    null
                 }
             }
 
