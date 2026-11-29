@@ -232,10 +232,10 @@ async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
     """Resolves user's saved GitHub repo, branch, and token from Supabase tables,
     falling back to Vercel GITHUB_PAT + ShaikLalSaidulu/ALONE."""
     import os as _os
-    repo = "ShaikLalSaidulu/ALONE"
+    repo = ""
     branch = "main"
     token = _os.getenv("GITHUB_PAT", "").strip()
-    username = "ShaikLalSaidulu"
+    username = ""
     if user_id:
         try:
             conns = await sb.select("github_connections", f"user_id=eq.{user_id}&is_active=eq.true&limit=1")
