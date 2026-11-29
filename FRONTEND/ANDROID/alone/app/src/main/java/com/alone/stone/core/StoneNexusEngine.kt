@@ -207,54 +207,18 @@ class StoneNexusEngine(
                 "CHECK_CONNECTION" -> {
                     activeMacDevice = connectionAdapter.getActiveDevice()
                     if (activeMacDevice == null) {
-                        // No ACTIVE device in registry — auto-register the ADB reverse-tunnel endpoint
-                        // (adb reverse tcp:8443 tcp:8443 maps Mac:8443 → Android:8443 via 127.0.0.1)
-                        val adbEndpoint = "tcp://127.0.0.1:8443"
-                        val isReachable = try {
-                            Socket().use { s ->
-                                s.soTimeout = 2000
-                                s.connect(InetSocketAddress("127.0.0.1", 8443), 2000)
-                                true
-                            }
-                        } catch (_: Exception) { false }
-
-                        if (isReachable) {
-                            val autoDevice = TrustedDevice(
-                                deviceId = "macos-adb-bridge",
-                                deviceName = "MacBook (ADB Bridge)",
-                                platform = "macOS",
-                                publicKey = "",
-                                fingerprint = "adb-loopback",
-                                grantedScopes = listOf(
-                                    "files.create_document",
-                                    "files.verify_file",
-                                    "files.read_file",
-                                    "mac.notify",
-                                    "mac.status"
-                                ),
-                                endpoint = adbEndpoint,
-                                status = "ACTIVE"
-                            )
-                            TrustedDeviceRegistry.getInstance(context).registerDevice(autoDevice)
-                            activeMacDevice = autoDevice
-                            step.status = NexusTaskState.SUCCEEDED
-                            step.resultReference = "Auto-registered Mac via ADB loopback tunnel (127.0.0.1:8443)"
-                            completedSteps++
-                        } else {
-                            // ADB tunnel not reachable — Mac is asleep or cable disconnected
-                            step.status = NexusTaskState.WAITING_FOR_DEVICE
-                            step.errorInformation = "Mac not reachable on ADB bridge port 8443. Ensure USB is connected and 'adb reverse tcp:8443 tcp:8443' is active."
-                            return@withContext NexusTaskResult(
-                                taskId = taskId,
-                                objective = normalizedObjective,
-                                finalState = NexusTaskState.WAITING_FOR_DEVICE,
-                                summary = "Research completed, but Mac is currently unreachable. Connect Mac via USB and ensure StoneNexusAgent is running, then retry.",
-                                sources = researchReport?.sources ?: emptyList(),
-                                executedSteps = completedSteps,
-                                totalSteps = plan.steps.size,
-                                failureReason = "Mac unreachable on port 8443."
-                            )
-                        }
+                        step.status = NexusTaskState.WAITING_FOR_DEVICE
+                        step.errorInformation = "No active paired device registered. Direct macOS ADB/LAN connections are disabled."
+                        return@withContext NexusTaskResult(
+                            taskId = taskId,
+                            objective = normalizedObjective,
+                            finalState = NexusTaskState.WAITING_FOR_DEVICE,
+                            summary = "Research completed, but no active paired device is available.",
+                            sources = researchReport?.sources ?: emptyList(),
+                            executedSteps = completedSteps,
+                            totalSteps = plan.steps.size,
+                            failureReason = "No active paired device."
+                        )
                     } else {
                         step.status = NexusTaskState.SUCCEEDED
                         step.resultReference = "Found active Mac: ${activeMacDevice!!.deviceName}"

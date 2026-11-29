@@ -22,11 +22,8 @@ class AutomationController private constructor(private val context: Context) {
     companion object {
         private const val TAG = "AloneAutomationCtrl"
 
-        // Candidate endpoints: adb reverse (127.0.0.1:8000), Mac LAN IP (192.168.1.5:8000), Cloud production
+        // Cloud production endpoint
         private val ENDPOINTS = listOf(
-            "http://127.0.0.1:8000",
-            "http://192.168.1.5:8000",
-            "http://10.0.2.2:8000",
             "https://aloneengine.vercel.app"
         )
 

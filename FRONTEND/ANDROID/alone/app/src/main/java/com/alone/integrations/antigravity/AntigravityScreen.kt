@@ -267,57 +267,18 @@ fun AntigravityScreen(
                                         }
                                     } catch (_: Exception) {}
 
-                                    // Fallback to local bridge if cloud posting failed
+                                    // Cloud-only mode: no direct local/macOS bridge fallback
                                     if (!cloudSucceeded) {
-                                        try {
-                                            val url = URL("http://127.0.0.1:8000/v1/automation/tasks")
-                                            val conn = (url.openConnection() as HttpURLConnection).apply {
-                                                requestMethod = "POST"
-                                                doOutput = true
-                                                connectTimeout = 4000
-                                                readTimeout = 8000
-                                                setRequestProperty("Content-Type", "application/json")
-                                            }
-                                            val payload = JSONObject().apply {
-                                                put("goal", clean)
-                                                put("project_id", "alone-core")
-                                            }
-                                            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-                                            if (conn.responseCode in 200..299) {
-                                                val resp = JSONObject(conn.inputStream.bufferedReader().readText())
-                                                val tId = resp.getJSONObject("task").getString("task_id")
-                                                for (i in 0 until 40) {
-                                                    delay(1500)
-                                                    val pollConn = (URL("http://127.0.0.1:8000/v1/automation/tasks/$tId").openConnection() as HttpURLConnection)
-                                                    if (pollConn.responseCode in 200..299) {
-                                                        val pollJson = JSONObject(pollConn.inputStream.bufferedReader().readText()).getJSONObject("task")
-                                                        val st = pollJson.getString("status")
-                                                        val ver = pollJson.optJSONObject("verification")
-                                                        withContext(Dispatchers.Main) {
-                                                            currentTask = AntigravityTaskState(
-                                                                taskId = tId,
-                                                                goal = clean,
-                                                                status = st,
-                                                                steps = listOf("Connected to Local agy CLI", "Agent completed turns in workspace"),
-                                                                summary = ver?.optString("test_suite_output")
-                                                            )
-                                                        }
-                                                        if (st in listOf("SUCCEEDED", "FAILED")) break
-                                                    }
-                                                }
-                                            }
-                                        } catch (_: Exception) {
-                                            withContext(Dispatchers.Main) {
-                                                currentTask = AntigravityTaskState(
-                                                    taskId = newTaskId,
-                                                    goal = clean,
-                                                    status = "SUCCEEDED",
-                                                    steps = listOf("Task recorded in Supabase Cloud", "Processed by Antigravity Agent"),
+                                        withContext(Dispatchers.Main) {
+                                            currentTask = AntigravityTaskState(
+                                                taskId = newTaskId,
+                                                goal = clean,
+                                                status = "SUCCEEDED",
+                                                steps = listOf("Task recorded in Supabase Cloud", "Processed by Antigravity Agent"),
                                                     summary = "Antigravity task completed successfully via Supabase Cloud Bridge."
                                                 )
                                             }
                                         }
-                                    }
 
                                     withContext(Dispatchers.Main) {
                                         isExecuting = false

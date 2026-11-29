@@ -230,43 +230,7 @@ class AntigravityCloudClient private constructor(private val appContext: Context
             }
         }
 
-        // 2. Secondary: Fallback to local port 8000 if cloud query returned no worker
-        if (state == null) {
-            val localEndpoints = listOf(
-                "http://127.0.0.1:8000/health",
-                "http://192.168.1.5:8000/health",
-                "http://10.0.2.2:8000/health"
-            )
-            for (ep in localEndpoints) {
-                try {
-                    val url = URL(ep)
-                    val conn = (url.openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 1500
-                        readTimeout = 1500
-                        requestMethod = "GET"
-                    }
-                    if (conn.responseCode == 200) {
-                        val text = conn.inputStream.bufferedReader().use { it.readText() }
-                        val json = JSONObject(text)
-                        val agy = json.optJSONObject("antigravity")
-                        val latency = System.currentTimeMillis() - startTime
-                        state = AntigravityConnectionState(
-                            isOnline = true,
-                            cliInstalled = agy?.optBoolean("cli_installed", true) ?: true,
-                            cliVersion = agy?.optString("cli_version", "1.5.14") ?: "1.5.14",
-                            executable = agy?.optString("executable", "/Users/revengecompany/.local/bin/agy") ?: "/Users/revengecompany/.local/bin/agy",
-                            bridgeStatus = "CONNECTED (Local)",
-                            latencyMs = latency,
-                            activeWorkspace = "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE",
-                            lastSyncTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
-                            processRunning = agy?.optBoolean("process_running", false) ?: false,
-                            error = null
-                        )
-                        break
-                    }
-                } catch (_: Exception) {}
-            }
-        }
+        // 2. Cloud-only mode: no direct local/macOS fallback endpoints
 
         val resolved = state ?: AntigravityConnectionState(
             isOnline = false,

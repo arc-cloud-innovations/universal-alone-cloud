@@ -447,7 +447,7 @@ fun NexusDeviceApprovalScreen(
                                 // 1. Register into local trusted registry immediately
                                 val endpointUrl = payload.endpoints.firstOrNull()?.let { ep ->
                                     if (ep.startsWith("http://") || ep.startsWith("https://")) ep else "http://$ep"
-                                } ?: "http://192.168.1.6:8443"
+                                } ?: ""
 
                                 val trustedDevice = com.alone.nexus.model.TrustedDevice(
                                     deviceId = payload.deviceId,

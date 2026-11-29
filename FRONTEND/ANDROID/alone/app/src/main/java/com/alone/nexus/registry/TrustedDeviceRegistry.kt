@@ -90,7 +90,7 @@ class TrustedDeviceRegistry private constructor(private val context: Context) {
                                 "TASK_EXECUTION", "SYSTEM_CONTROL", "FILE_ACCESS", "AUDIO_STREAMING",
                                 "device.status.read", "mac.status", "mac.info", "mac.notify", "app.launch"
                             ),
-                            endpoint = "http://192.168.1.6:8443",
+                            endpoint = "",
                             pairedAt = System.currentTimeMillis(),
                             lastSeenAt = System.currentTimeMillis(),
                             status = "ACTIVE",
@@ -102,7 +102,7 @@ class TrustedDeviceRegistry private constructor(private val context: Context) {
                     } else if (existing.status != "ACTIVE") {
                         existing.status = "ACTIVE"
                         if (existing.endpoint.isBlank()) {
-                            existing.endpoint = "http://192.168.1.6:8443"
+                            existing.endpoint = ""
                         }
                         devicesMap[cloudDev.deviceId] = existing
                         updated = true

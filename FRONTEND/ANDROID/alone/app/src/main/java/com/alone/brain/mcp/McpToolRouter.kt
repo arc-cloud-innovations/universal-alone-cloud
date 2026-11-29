@@ -37,7 +37,7 @@ class McpToolRouter {
         // Register default built-in MCP endpoints for Luvilo, Navya AI, and system desktop bridge
         registerServer(McpServer("mcp_luvilo", "Luvilo Cloud Services", "https://api.luvilo.com/mcp", listOf("cloud", "storage")))
         registerServer(McpServer("mcp_navya", "Navya AI Integration", "https://api.navya.ai/mcp", listOf("reasoning", "agent")))
-        registerServer(McpServer("mcp_desktop", "ALONE Desktop Integration", "http://localhost:8765/mcp", listOf("desktop", "sync")))
+        registerServer(McpServer("mcp_desktop", "ALONE Cloud Integration", "https://aloneengine.vercel.app/mcp", listOf("cloud", "sync")))
     }
 
     fun registerServer(server: McpServer) {

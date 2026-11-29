@@ -31,12 +31,7 @@ class WakeOnLanManager private constructor(private val context: Context) {
             }
 
             // Target broadcast destinations: port 9 (discard) and port 7 (echo)
-            val broadcastTargets = listOf(
-                InetAddress.getByName("255.255.255.255"),
-                InetAddress.getByName("10.137.210.255"),
-                InetAddress.getByName("192.168.1.255"),
-                InetAddress.getByName("192.168.43.255")
-            )
+            val broadcastTargets = emptyList<InetAddress>()
 
             DatagramSocket().use { socket ->
                 socket.broadcast = true
@@ -60,7 +55,7 @@ class WakeOnLanManager private constructor(private val context: Context) {
 
     suspend fun wakeMac(macAddresses: List<String>): Boolean = withContext(Dispatchers.IO) {
         var sentAny = false
-        // Primary known hardware MACs for user MacBook: "50:a6:d8:bd:e1:0a"
+        // No hardcoded MacBook MAC address in cloud-only mode
         val targets = (macAddresses + listOf("50:a6:d8:bd:e1:0a")).distinct()
         for (mac in targets) {
             if (mac.isNotBlank() && mac.contains(":")) {

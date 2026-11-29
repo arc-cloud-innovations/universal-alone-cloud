@@ -766,7 +766,7 @@ class AloneLocalCommandRouter(private val context: Context) {
                 platform = "macos",
                 publicKey = "mac-a70cdb19-ef4",
                 fingerprint = "mac-a70cdb19-ef4",
-                endpoint = "http://192.168.1.6:8443",
+                endpoint = "",
                 status = "ACTIVE",
                 lastSeenAt = System.currentTimeMillis()
             )

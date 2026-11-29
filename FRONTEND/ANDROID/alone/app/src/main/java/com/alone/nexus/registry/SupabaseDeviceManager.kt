@@ -265,7 +265,7 @@ class SupabaseDeviceManager private constructor(private val context: Context) {
                 if (cloudDev.deviceRole == "primary") continue
                 if (cloudDev.authorizationStatus == "authorized") {
                     val existing = registry.getDevice(cloudDev.deviceId)
-                    val endpoint = existing?.endpoint?.takeIf { it.isNotBlank() } ?: "http://192.168.1.6:8443"
+                    val endpoint = existing?.endpoint?.takeIf { it.isNotBlank() } ?: ""
                     val trusted = com.alone.nexus.model.TrustedDevice(
                         deviceId = cloudDev.deviceId,
                         deviceName = cloudDev.deviceName.ifBlank { "ALONE macOS Agent" },

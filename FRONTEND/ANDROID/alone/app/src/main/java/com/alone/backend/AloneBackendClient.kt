@@ -47,7 +47,7 @@ interface BackendEventListener {
 
 /**
  * Robust, fail-safe HTTP and WebSocket client for communicating with the ALONE engine backend.
- * Default baseUrl targets http://10.0.2.2:8000 for standard Android Emulator host connection.
+ * Default baseUrl targets https://aloneengine.vercel.app for cloud backend connection.
  */
 class AloneBackendClient(
     var baseUrl: String = DEFAULT_BASE_URL,
@@ -55,7 +55,7 @@ class AloneBackendClient(
 ) {
     companion object {
         private const val TAG = "AloneBackendClient"
-        const val DEFAULT_BASE_URL = "http://10.0.2.2:8000"
+        const val DEFAULT_BASE_URL = "https://aloneengine.vercel.app"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         private fun defaultHttpClient(): OkHttpClient {

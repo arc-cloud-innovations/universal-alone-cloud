@@ -53,11 +53,7 @@ class StoneNexusClient private constructor(private val context: Context) {
         }
 
         val port = payload.port ?: 8443
-        val candidates = (payload.endpoints + listOf(
-            "http://127.0.0.1:$port",
-            "http://localhost:$port",
-            "http://10.0.2.2:$port"
-        )).map { it.trimEnd('/') }.filter { it.isNotBlank() }.distinct()
+        val candidates = payload.endpoints.map { it.trimEnd('/') }.filter { it.isNotBlank() }.distinct()
 
         val nonce = securityManager.generateNonce()
         val timestamp = System.currentTimeMillis()
@@ -347,14 +343,7 @@ class StoneNexusClient private constructor(private val context: Context) {
         val targetPort = if (uri != null && uri.port > 0) uri.port else rawEndpoint.substringAfterLast(":", "8443").toIntOrNull() ?: 8443
 
         val candidateHosts = listOfNotNull(
-            if (endpointHost.isNotBlank() && endpointHost != "127.0.0.1" && endpointHost != "localhost") endpointHost else null,
-            "192.168.1.6",
-            "192.168.1.2",
-            "192.168.1.5",
-            "192.168.1.3",
-            "192.168.1.4",
-            "127.0.0.1",
-            "10.0.2.2"
+            if (endpointHost.isNotBlank() && endpointHost != "127.0.0.1" && endpointHost != "localhost") endpointHost else null
         ).distinct()
 
         // Helper to attempt direct TCP connection
