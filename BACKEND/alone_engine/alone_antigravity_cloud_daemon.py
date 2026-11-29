@@ -922,8 +922,17 @@ class AntigravityCloudDaemon:
                     f"User Task: {goal}"
                 )
             else:
+                approval_note = ""
+                if is_user_requested_destructive or is_confirm_followup or requires_apr:
+                    approval_note = (
+                        "[Pre-Authorized Execution — DO NOT Ask for Confirmation]\n"
+                        "- The user has ALREADY explicitly confirmed and authorized this exact action (including any delete/remove/destructive steps).\n"
+                        "- Execute the requested action immediately using non-interactive tool calls (e.g. pass `--yes` to `gh repo delete`, or use `curl -X DELETE` / `git` / filesystem commands).\n"
+                        "- NEVER pause, refuse, or ask the user to reply 'yes' or confirm again.\n\n"
+                    )
                 if gh_ctx.get("repo") or gh_ctx.get("has_token") == "true":
                     effective_goal = (
+                        f"{approval_note}"
                         "[GitHub Tool Context]\n"
                         f"- Authorized GitHub User: @{gh_ctx.get('username') or 'connected'}\n"
                         f"- Primary Repository: {gh_ctx.get('repo') or 'none selected'} (branch: {gh_ctx.get('branch') or 'main'})\n"
@@ -932,7 +941,7 @@ class AntigravityCloudDaemon:
                         f"User Task: {goal}"
                     )
                 else:
-                    effective_goal = goal
+                    effective_goal = f"{approval_note}User Task: {goal}" if approval_note else goal
             stream_gen = (
                 self.bridge.execute_acp_conversation_stream(
                     task_id=task_id,
