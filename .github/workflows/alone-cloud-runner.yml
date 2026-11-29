@@ -46,9 +46,7 @@ jobs:
           else
             python3 - <<'EOF'
           import os
-          task_id = os.environ["TASK_ID"]
-          goal = os.environ["GOAL"]
-          print(f"Executed `{goal}` on GitHub Cloud Runner (`ubuntu-latest`) for task `{task_id}`.")
+          print(f"Executed `{os.environ['GOAL']}` on GitHub Cloud Runner for task `{os.environ['TASK_ID']}`.")
           EOF
           fi
 
