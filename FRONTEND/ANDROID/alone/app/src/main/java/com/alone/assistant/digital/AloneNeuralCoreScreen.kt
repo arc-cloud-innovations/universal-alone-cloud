@@ -745,27 +745,26 @@ fun AloneNeuralCoreScreen(
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
                                             Text(
-                                                text = "Approve",
+                                                text = "Yes",
                                                 fontFamily = AloneFonts.Subtext,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 11.sp,
                                                 color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                             )
                                         }
                                         Surface(
                                             onClick = { controller.resolvePendingApproval(false) },
-                                            color = Color(0xFF21262D),
-                                            border = BorderStroke(0.8.dp, Color(0xFFF85149)),
+                                            color = Color(0xFFDA3633),
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
                                             Text(
-                                                text = "Reject",
+                                                text = "No",
                                                 fontFamily = AloneFonts.Subtext,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 11.sp,
-                                                color = Color(0xFFF85149),
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                                             )
                                         }
                                     }

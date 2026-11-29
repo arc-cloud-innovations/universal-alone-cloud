@@ -845,6 +845,22 @@ class AloneDigitalAssistantController private constructor(private val appContext
                         null
                     }
                     val cleanSummary = AloneRichTextStyler.extractCleanFinalSummary(displayText)
+                    val resolvedApproval = approval ?: if (isDone) {
+                        val lower = cleanSummary.lowercase()
+                        val asksPermission = lower.contains("confirmation required") ||
+                            lower.contains("please confirm") ||
+                            lower.contains("confirm by stating") ||
+                            lower.contains("do you want me to") ||
+                            lower.contains("are you sure")
+                        if (asksPermission) {
+                            com.alone.cloud.AntigravityApprovalRequest(
+                                approvalId = "confirm_$taskId",
+                                taskId = taskId,
+                                actionType = "PERMISSION_REQUIRED",
+                                description = cleanSummary
+                            )
+                        } else null
+                    } else null
                     val updatedHistory = if (isDone) {
                         docHistoryStore.upsert(
                             AloneSavedConversation(
@@ -874,7 +890,7 @@ class AloneDigitalAssistantController private constructor(private val appContext
                                 messages        = updatedMessages,
                                 primaryDisplayText = cleanSummary,
                                 activeTaskId    = if (isDone) null else taskId,
-                                pendingApproval = approval,
+                                pendingApproval = resolvedApproval,
                                 generatedPdfReport = pdfReport ?: state.generatedPdfReport,
                                 savedHistory    = updatedHistory ?: state.savedHistory,
                                 activeSavedConversationId = if (isDone) taskId else state.activeSavedConversationId,
@@ -1116,6 +1132,24 @@ class AloneDigitalAssistantController private constructor(private val appContext
     fun resolvePendingApproval(approved: Boolean) {
         val apr = _uiState.value.pendingApproval ?: return
         _uiState.update { it.copy(pendingApproval = null) }
+        if (apr.approvalId.startsWith("confirm_")) {
+            if (approved) {
+                val quotedMatch = Regex("""['"]([^'"]+)['"]""").find(apr.description)
+                val confirmText = quotedMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                    ?: "Yes, I confirm. Please proceed with the requested action."
+                dispatchAntigravityTask(confirmText)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        phase = DigitalAssistantPhase.IDLE,
+                        statusText = "Action cancelled by user",
+                        lastActionBanner = "PERMISSION DENIED"
+                    )
+                }
+                speakIfAllowed("Cancelled, sir.")
+            }
+            return
+        }
         scope.launch(Dispatchers.IO) {
             val ok = cloudClient.resolveApproval(apr.taskId, apr.approvalId, approved)
             withContext(Dispatchers.Main) {
