@@ -17,6 +17,7 @@ SENSITIVE_ACTION_TYPES = {
 
 SENSITIVE_COMMAND_PATTERNS = [
     (r"\brm\s+-[rf]*\b", "DELETE_FILE"),
+    (r"\b(delete|remove|destroy|purge)\b", "EXECUTE_DESTRUCTIVE_COMMAND"),
     (r"\bgit\s+push\b", "GIT_PUSH"),
     (r"\bvercel\s+--prod\b", "PRODUCTION_DEPLOY"),
     (r"\bDROP\s+(TABLE|DATABASE|SCHEMA)\b", "DESTRUCTIVE_DB_OPERATION"),
