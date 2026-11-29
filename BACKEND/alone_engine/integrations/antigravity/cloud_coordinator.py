@@ -64,26 +64,6 @@ class AntigravityCloudCoordinator:
         }
         await self.db.insert("agent_connections", conn_row, upsert=True)
 
-        # Mirror to legacy automation_workers for UI backward compatibility
-        try:
-            await self.db.insert(
-                "automation_workers",
-                {
-                    "worker_id": worker_id,
-                    "user_id": user_id,
-                    "host_name": (metadata or {}).get("host_name", "macOS (Apple Silicon / Darwin)"),
-                    "os_platform": (metadata or {}).get("os_platform", "Darwin arm64"),
-                    "agy_cli_version": (metadata or {}).get("agy_cli_version", "1.5.16"),
-                    "active_workspace": workspaces[0]["root_path"] if workspaces else "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE",
-                    "status": "ONLINE",
-                    "last_heartbeat": now_iso,
-                    "metadata": metadata or {},
-                },
-                upsert=True,
-            )
-        except Exception:
-            pass
-
         for ws in workspaces:
             await self.db.insert(
                 "agent_workspaces",
@@ -117,14 +97,6 @@ class AntigravityCloudCoordinator:
             f"connection_id=eq.{connection_id}",
             {"connection_status": status, "last_heartbeat_at": now_iso},
         )
-        try:
-            await self.db.update(
-                "automation_workers",
-                f"worker_id=eq.{worker_id}",
-                {"status": status, "last_heartbeat": now_iso},
-            )
-        except Exception:
-            pass
 
         # Return any unfinished tasks for this worker so it can reconcile on reconnect
         unfinished = await self.db.select(
