@@ -135,6 +135,41 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from fastapi.responses import HTMLResponse
+
+@app.get("/v1/github/callback")
+async def github_app_callback(request: Request):
+    query = request.url.query
+    code = request.query_params.get("code")
+    client_id = os.getenv("GITHUB_APP_CLIENT_ID", "Iv23liIDqlrOMzzauwvs")
+    client_secret = os.getenv("GITHUB_APP_CLIENT_SECRET", os.getenv("GITHUB_CLIENT_SECRET", ""))
+    if code and client_secret:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                await client.post(
+                    "https://github.com/login/oauth/access_token",
+                    headers={"Accept": "application/json"},
+                    json={"client_id": client_id, "client_secret": client_secret, "code": code},
+                )
+        except Exception:
+            pass
+    deep_link = f"alone://github/callback?{query}" if query else "alone://github/callback"
+    html = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>ALONE GitHub Connected</title>
+  <script>window.location.replace("{deep_link}");</script>
+</head>
+<body style="background:#0B0F19;color:#F8FAFC;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;">
+  <h2>GitHub Authorized</h2>
+  <p>Returning to ALONE...</p>
+  <a href="{deep_link}" style="margin-top:16px;padding:12px 24px;background:#7C3AED;color:#fff;text-decoration:none;border-radius:10px;font-weight:bold;">Open ALONE App</a>
+</body>
+</html>"""
+    return HTMLResponse(content=html)
+
 # Include standard REST router if available
 if cloud_api_router:
     app.include_router(cloud_api_router)

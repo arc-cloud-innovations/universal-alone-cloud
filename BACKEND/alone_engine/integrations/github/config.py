@@ -4,9 +4,9 @@ from pydantic import BaseModel, Field
 
 class GitHubSettings(BaseModel):
     """Configuration settings for ALONE GitHub App Authorization Engine."""
-    client_id: str = Field(default_factory=lambda: os.getenv("GITHUB_APP_CLIENT_ID", os.getenv("GITHUB_CLIENT_ID", "Iv23liR3SfYEKX3JB2VS")))
-    client_secret: str = Field(default_factory=lambda: os.getenv("GITHUB_CLIENT_SECRET", ""))
-    app_id: str = Field(default_factory=lambda: os.getenv("GITHUB_APP_ID", "5802305"))
+    client_id: str = Field(default_factory=lambda: os.getenv("GITHUB_APP_CLIENT_ID", os.getenv("GITHUB_CLIENT_ID", "Iv23liIDqlrOMzzauwvs")))
+    client_secret: str = Field(default_factory=lambda: os.getenv("GITHUB_APP_CLIENT_SECRET", os.getenv("GITHUB_CLIENT_SECRET", "")))
+    app_id: str = Field(default_factory=lambda: os.getenv("GITHUB_APP_ID", "5977225"))
     app_private_key: str = Field(default_factory=lambda: os.getenv("GITHUB_APP_PRIVATE_KEY", ""))
     app_slug: str = Field(default_factory=lambda: os.getenv("GITHUB_APP_SLUG", "alone-cloud-engine"))
     webhook_secret: str = Field(default_factory=lambda: os.getenv("GITHUB_WEBHOOK_SECRET", ""))

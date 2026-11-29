@@ -287,6 +287,11 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
     )
     create_m = _re.search(r"(?:create|add|make)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
     delete_m = _re.search(r"(?:delete|remove|rm)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
+    delete_repo_m = _re.search(
+        r"(?:delete|delate|remove)\s+(?:the\s+)?(?:github\s+)?(?:repo|repository)\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)",
+        goal,
+        _re.IGNORECASE,
+    )
     create_branch_m = _re.search(r"(?:create|make|new)\s+(?:a\s+)?branch\s+(?:named|called)?\s*([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
     create_issue_m = _re.search(r"(?:create|open|file)\s+(?:a\s+)?(?:github\s+)?issue\s*[:\-]?\s*(.+)", goal, _re.IGNORECASE)
     deploy_m = _re.search(r"(?:deploy|push|sync)\s+[\s\S]*?(?:into|to)\s+(?:the\s+)?(?:authorized\s+repository\s+(?:of\s+)?)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
@@ -318,6 +323,16 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
                     )
                 err_msg = cr.json().get("message", cr.text[:200]) if cr.headers.get("content-type", "").startswith("application/json") else cr.text[:200]
                 return f"GitHub repository creation failed (`HTTP {cr.status_code}`): {err_msg}"
+
+            if delete_repo_m and "folder" not in g_lower and "directory" not in g_lower:
+                target_name = delete_repo_m.group(1).strip().strip("/")
+                owner = repo.split("/")[0] if "/" in repo else "arc-cloud-innovations"
+                target_repo = target_name if "/" in target_name else f"{owner}/{target_name}"
+                dr = await client.delete(f"https://api.github.com/repos/{target_repo}", headers=headers)
+                if dr.status_code in (200, 204):
+                    return f"Deleted GitHub repository `{target_repo}` via ALONE Cloud Automation."
+                err_msg = dr.json().get("message", dr.text[:200]) if dr.headers.get("content-type", "").startswith("application/json") else dr.text[:200]
+                return f"GitHub repository deletion failed for `{target_repo}` (`HTTP {dr.status_code}`): {err_msg}"
 
             if deploy_m:
                 target_name = deploy_m.group(1).strip().strip("/")
@@ -841,3 +856,54 @@ async def ping_cloud_bridge() -> Dict[str, Any]:
     except Exception:
         pass
     return {"online": True, "mode": "CLOUD", "last_heartbeat": now_iso}
+
+
+@router.post("/github/ssh-key/setup")
+async def setup_github_ssh_key(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Generate an Ed25519 SSH keypair and register the public key on the user's GitHub account."""
+    import httpx as _httpx
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.hazmat.primitives import serialization
+
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    gh_token = (body.get("github_token") or "").strip()
+    title = (body.get("title") or "ALONE Cloud Engine").strip()
+    if not gh_token:
+        raise HTTPException(status_code=400, detail="github_token is required")
+
+    priv = ed25519.Ed25519PrivateKey.generate()
+    pub_bytes = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.OpenSSH,
+        format=serialization.PublicFormat.OpenSSH,
+    )
+    priv_bytes = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.OpenSSH,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_key = pub_bytes.decode("utf-8")
+    private_key = priv_bytes.decode("utf-8")
+
+    async with _httpx.AsyncClient(timeout=12.0) as client:
+        resp = await client.post(
+            "https://api.github.com/user/keys",
+            headers={
+                "Authorization": f"Bearer {gh_token}",
+                "Accept": "application/vnd.github+json",
+            },
+            json={"title": title, "key": public_key},
+        )
+    if resp.status_code not in (200, 201):
+        raise HTTPException(status_code=resp.status_code, detail=resp.text[:300])
+
+    data = resp.json()
+    return {
+        "success": True,
+        "key_id": data.get("id"),
+        "title": data.get("title", title),
+        "public_key": public_key,
+        "private_key": private_key,
+    }
