@@ -722,21 +722,35 @@ class AntigravityCloudDaemon:
                 except Exception as dual_err:
                     logger.debug(f"Dual-chat pre-sync note: {dual_err}")
 
-            # Policy check before executing potentially destructive tasks (skip for read-only PHONE_PLAN)
-            requires_apr, policy_rule = (False, "") if is_plan_only else evaluate_action_policy("TASK_GOAL", goal)
+            # Always require explicit user Yes/No confirmation before running Antigravity CLI
+            # (skip only for read-only PHONE_PLAN or explicit "Yes, I confirm..." follow-ups)
+            _, policy_rule = evaluate_action_policy("TASK_GOAL", goal)
+            is_confirm_followup = goal.strip().lower().startswith("yes, i confirm")
+            requires_apr = (not is_plan_only) and (not is_confirm_followup)
+            if requires_apr and not policy_rule:
+                policy_rule = "USER_CONFIRMATION"
+
             if requires_apr:
                 seq += 1
                 await self.record_event(
                     task_id=task_id,
                     seq=seq,
                     event_type="APPROVAL_REQUIRED",
-                    message=f"Approval required by {policy_rule} before executing: {goal[:120]}",
+                    message=f"Waiting for Yes/No confirmation ({policy_rule}): {goal[:120]}",
                     data={"policy_rule": policy_rule, "sequence_number": seq},
                 )
-                await self._post_vercel_worker(
-                    "/v1/cloud/worker/approvals",
-                    {"task_id": task_id, "action_type": policy_rule, "description": goal[:500]},
-                )
+                try:
+                    await self.orchestrator.request_approval(
+                        task_id=task_id,
+                        action_type=policy_rule,
+                        description=f"Allow Antigravity CLI to execute:\n{goal[:400]}",
+                    )
+                except Exception as apr_err:
+                    logger.warning(f"[{task_id}] Direct request_approval failed ({apr_err}); falling back to Vercel worker endpoint.")
+                    await self._post_vercel_worker(
+                        "/v1/cloud/worker/approvals",
+                        {"task_id": task_id, "action_type": policy_rule, "description": f"Allow Antigravity CLI to execute:\n{goal[:400]}"},
+                    )
                 try:
                     await self.db.update(
                         "automation_tasks",
@@ -753,7 +767,7 @@ class AntigravityCloudDaemon:
                     await asyncio.sleep(2.0)
                     try:
                         apr_resp = await self.client.get(
-                            f"{self.supabase_url}/rest/v1/approval_requests?task_id=eq.{task_id}&order=created_at.desc&limit=1",
+                            f"{self.supabase_url}/rest/v1/automation_approvals?task_id=eq.{task_id}&order=requested_at_ms.desc&limit=1",
                             headers=self.headers,
                         )
                         if apr_resp.status_code == 200 and apr_resp.json():
@@ -761,7 +775,7 @@ class AntigravityCloudDaemon:
                             if apr_st == "APPROVED":
                                 approved = True
                                 break
-                            if apr_st in ("REJECTED", "DENIED", "CANCELLED"):
+                            if apr_st in ("REJECTED", "DENIED", "CANCELLED", "EXPIRED"):
                                 approved = False
                                 break
                         t_resp = await self.client.get(
@@ -770,6 +784,9 @@ class AntigravityCloudDaemon:
                         )
                         if t_resp.status_code == 200 and t_resp.json():
                             t_st = str(t_resp.json()[0].get("status") or "").upper()
+                            if t_st == "RUNNING":
+                                approved = True
+                                break
                             if t_st == "CANCELLED":
                                 approved = False
                                 break
