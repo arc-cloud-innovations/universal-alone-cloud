@@ -737,6 +737,63 @@ class AntigravityCloudDaemon:
                     "/v1/cloud/worker/approvals",
                     {"task_id": task_id, "action_type": policy_rule, "description": goal[:500]},
                 )
+                try:
+                    await self.db.update(
+                        "automation_tasks",
+                        f"task_id=eq.{task_id}",
+                        {"status": "WAITING_FOR_APPROVAL"},
+                    )
+                except Exception:
+                    pass
+
+                logger.info(f"[{task_id}] Waiting for user Yes/No confirmation ({policy_rule})...")
+                approved = False
+                wait_deadline = time.time() + 300.0
+                while time.time() < wait_deadline:
+                    await asyncio.sleep(2.0)
+                    try:
+                        apr_resp = await self.client.get(
+                            f"{self.supabase_url}/rest/v1/approval_requests?task_id=eq.{task_id}&order=created_at.desc&limit=1",
+                            headers=self.headers,
+                        )
+                        if apr_resp.status_code == 200 and apr_resp.json():
+                            apr_st = str(apr_resp.json()[0].get("status") or "").upper()
+                            if apr_st == "APPROVED":
+                                approved = True
+                                break
+                            if apr_st in ("REJECTED", "DENIED", "CANCELLED"):
+                                approved = False
+                                break
+                        t_resp = await self.client.get(
+                            f"{self.supabase_url}/rest/v1/automation_tasks?task_id=eq.{task_id}&select=status&limit=1",
+                            headers=self.headers,
+                        )
+                        if t_resp.status_code == 200 and t_resp.json():
+                            t_st = str(t_resp.json()[0].get("status") or "").upper()
+                            if t_st == "CANCELLED":
+                                approved = False
+                                break
+                    except Exception:
+                        pass
+
+                if not approved:
+                    logger.info(f"[{task_id}] User denied or timed out approval; cancelling task.")
+                    await self.complete_task(
+                        task_id=task_id,
+                        success=False,
+                        result_text="Action cancelled: user did not grant permission.",
+                        error_msg="Permission denied by user",
+                    )
+                    return
+
+                try:
+                    await self.db.update(
+                        "automation_tasks",
+                        f"task_id=eq.{task_id}",
+                        {"status": "RUNNING"},
+                    )
+                except Exception:
+                    pass
 
             # Emit task started event & initial checkpoint
             seq += 1
