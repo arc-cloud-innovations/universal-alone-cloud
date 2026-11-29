@@ -582,6 +582,18 @@ class AntigravityCloudDaemon:
             logger.warning(f"Failed to configure GitHub SSH key for user {user_id}: {e}")
         return None
 
+    _QUOTA_PATTERNS = (
+        "individual quota reached",
+        "quota reached",
+        "upgrade your subscription",
+        "increase your limits",
+        "resets in",
+    )
+
+    def _is_quota_error(self, text: str) -> bool:
+        t = text.lower()
+        return any(p in t for p in self._QUOTA_PATTERNS)
+
     async def execute_task(self, task: Dict[str, Any]):
         """Executes a claimed task against Antigravity CLI and streams to Supabase."""
         task_id = task["task_id"]
@@ -749,6 +761,25 @@ class AntigravityCloudDaemon:
                     else:
                         ev_type = "PROGRESS"
                         msg = str(data)
+
+                    # ── AGY quota hit: auto-redirect to Vercel Cloud execution ──
+                    if self._is_quota_error(full_response) or self._is_quota_error(msg):
+                        logger.warning(f"[{task_id}] AGY quota reached — auto-routing to Vercel Cloud execution.")
+                        await self.record_event(
+                            task_id=task_id,
+                            seq=seq,
+                            event_type="QUOTA_REDIRECT",
+                            message="AGY individual quota reached — routing to ALONE Cloud Execution (Vercel + GitHub).",
+                            data={"sequence_number": seq, "redirect": "cloud"},
+                        )
+                        try:
+                            await self._post_vercel_worker(
+                                f"/v1/cloud/tasks/{task_id}/execute-cloud",
+                                {"task_id": task_id, "goal": goal, "user_id": task_user_id or ""},
+                            )
+                        except Exception as redir_err:
+                            logger.error(f"Cloud redirect failed: {redir_err}")
+                        return  # stop consuming agy stream
 
                     event_data = data if isinstance(data, dict) else {"raw": str(data)}
                     event_data["sequence_number"] = seq
