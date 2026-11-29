@@ -588,6 +588,46 @@ class AntigravityCloudDaemon:
             logger.warning(f"Failed to configure GitHub SSH key for user {user_id}: {e}")
         return None
 
+    async def _configure_github_token_and_context(self, user_id: Optional[str]) -> Dict[str, str]:
+        """Fetches the user's active GitHub token and repo metadata from Supabase and exports GH_TOKEN/GITHUB_TOKEN."""
+        ctx: Dict[str, str] = {"username": "", "repo": "", "branch": "main", "has_token": "false"}
+        if not user_id:
+            return ctx
+        try:
+            conn_url = (
+                f"{self.supabase_url}/rest/v1/github_connections"
+                f"?user_id=eq.{user_id}&is_active=eq.true&order=updated_at.desc&limit=1"
+                f"&select=access_token,github_username"
+            )
+            c_resp = await self.client.get(conn_url, headers=self.headers)
+            if c_resp.status_code == 200 and c_resp.json():
+                row = c_resp.json()[0]
+                token = str(row.get("access_token") or "").strip()
+                username = str(row.get("github_username") or "").strip()
+                ctx["username"] = username
+                if token:
+                    os.environ["GH_TOKEN"] = token
+                    os.environ["GITHUB_TOKEN"] = token
+                    ctx["has_token"] = "true"
+                    logger.info(f"Configured GH_TOKEN/GITHUB_TOKEN for user {user_id[:8]} (@{username or 'github'})")
+        except Exception as e:
+            logger.warning(f"Failed to load GitHub token for user {user_id}: {e}")
+
+        try:
+            repo_url = (
+                f"{self.supabase_url}/rest/v1/github_repositories"
+                f"?user_id=eq.{user_id}&is_active=eq.true&order=is_selected.desc,updated_at.desc&limit=1"
+                f"&select=full_name,default_branch"
+            )
+            r_resp = await self.client.get(repo_url, headers=self.headers)
+            if r_resp.status_code == 200 and r_resp.json():
+                r_row = r_resp.json()[0]
+                ctx["repo"] = str(r_row.get("full_name") or "").strip()
+                ctx["branch"] = str(r_row.get("default_branch") or "main").strip()
+        except Exception as e:
+            logger.warning(f"Failed to load GitHub repo context for user {user_id}: {e}")
+        return ctx
+
     async def _prepare_user_repo_workspace(self, user_id: Optional[str], fallback_ws: str) -> str:
         """On Linux / headless workers (or when ALONE_WORKSPACES_ROOT is set), clones/pulls the user's authorized GitHub repo via SSH."""
         if not user_id or (platform.system() == "Darwin" and not os.getenv("ALONE_WORKSPACES_ROOT")):
@@ -651,6 +691,7 @@ class AntigravityCloudDaemon:
         active_ws = self.bridge.workspace_manager.active_workspace
         task_user_id = task.get("user_id") or await self._resolve_owner_user_id()
         await self._configure_github_ssh_for_user(task_user_id)
+        gh_ctx = await self._configure_github_token_and_context(task_user_id)
         active_ws = await self._prepare_user_repo_workspace(task_user_id, active_ws)
         conv_id = task.get("agent_session_id") or task.get("project_id") or "alone-default-conv"
         dual_bundle: Optional[Dict[str, Any]] = None
@@ -754,7 +795,17 @@ class AntigravityCloudDaemon:
                     f"User Task: {goal}"
                 )
             else:
-                effective_goal = goal
+                if gh_ctx.get("repo") or gh_ctx.get("has_token") == "true":
+                    effective_goal = (
+                        "[GitHub Tool Context]\n"
+                        f"- Authorized GitHub User: @{gh_ctx.get('username') or 'connected'}\n"
+                        f"- Primary Repository: {gh_ctx.get('repo') or 'none selected'} (branch: {gh_ctx.get('branch') or 'main'})\n"
+                        f"- Credentials Ready: GH_TOKEN/GITHUB_TOKEN={gh_ctx.get('has_token')}, GIT_SSH_COMMAND={'set' if os.environ.get('GIT_SSH_COMMAND') else 'unset'}\n"
+                        "- Instructions: Use terminal tool calls (`gh`, `curl` to https://api.github.com with $GITHUB_TOKEN, or `git`) directly against GitHub to execute the user's task.\n\n"
+                        f"User Task: {goal}"
+                    )
+                else:
+                    effective_goal = goal
             stream_gen = (
                 self.bridge.execute_acp_conversation_stream(
                     task_id=task_id,

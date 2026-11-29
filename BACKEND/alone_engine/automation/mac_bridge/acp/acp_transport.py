@@ -26,6 +26,7 @@ class AcpProcessManager:
         self.executable = self._locate_executable()
         self.process: Optional[asyncio.subprocess.Process] = None
         self._stderr_task: Optional[asyncio.Task] = None
+        self._started_env_sig: Optional[tuple] = None
 
     def _locate_executable(self) -> str:
         found = shutil.which("agy")
@@ -41,8 +42,12 @@ class AcpProcessManager:
         return self.process is not None and self.process.returncode is None
 
     async def start(self) -> None:
+        env_sig = (os.environ.get("GH_TOKEN", ""), os.environ.get("GIT_SSH_COMMAND", ""))
         if self.is_running:
-            return
+            if self._started_env_sig == env_sig:
+                return
+            logger.info("GitHub environment changed; restarting ACP server to propagate credentials.")
+            await self.stop()
         cmd = [self.executable, "acp", "--stdio"]
         if self.dangerously_skip_permissions:
             cmd.append("--dangerously-skip-permissions")
@@ -53,7 +58,9 @@ class AcpProcessManager:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=self.workspace_path,
+            env=os.environ.copy(),
         )
+        self._started_env_sig = env_sig
         self._stderr_task = asyncio.create_task(self._drain_stderr())
 
     async def _drain_stderr(self) -> None:
