@@ -589,27 +589,60 @@ class AntigravityCloudDaemon:
         return None
 
     async def _configure_github_token_and_context(self, user_id: Optional[str]) -> Dict[str, str]:
-        """Fetches the user's active GitHub token and repo metadata from Supabase and exports GH_TOKEN/GITHUB_TOKEN."""
+        """Fetches the user's active GitHub token and repo metadata from Supabase and exports GH_TOKEN/GITHUB_TOKEN.
+        Falls back to any connection (even is_active=false) if no active one is found, and validates the token live."""
         ctx: Dict[str, str] = {"username": "", "repo": "", "branch": "main", "has_token": "false"}
         if not user_id:
             return ctx
         try:
-            conn_url = (
-                f"{self.supabase_url}/rest/v1/github_connections"
-                f"?user_id=eq.{user_id}&is_active=eq.true&order=updated_at.desc&limit=1"
-                f"&select=access_token,github_username"
-            )
-            c_resp = await self.client.get(conn_url, headers=self.headers)
-            if c_resp.status_code == 200 and c_resp.json():
-                row = c_resp.json()[0]
-                token = str(row.get("access_token") or "").strip()
-                username = str(row.get("github_username") or "").strip()
-                ctx["username"] = username
-                if token:
-                    os.environ["GH_TOKEN"] = token
-                    os.environ["GITHUB_TOKEN"] = token
-                    ctx["has_token"] = "true"
-                    logger.info(f"Configured GH_TOKEN/GITHUB_TOKEN for user {user_id[:8]} (@{username or 'github'})")
+            # First try active connections, then fall back to any connection
+            for active_filter in ("&is_active=eq.true", ""):
+                conn_url = (
+                    f"{self.supabase_url}/rest/v1/github_connections"
+                    f"?user_id=eq.{user_id}{active_filter}&order=updated_at.desc&limit=1"
+                    f"&select=access_token,github_username"
+                )
+                c_resp = await self.client.get(conn_url, headers=self.headers)
+                if c_resp.status_code == 200 and c_resp.json():
+                    row = c_resp.json()[0]
+                    token = str(row.get("access_token") or "").strip()
+                    username = str(row.get("github_username") or "").strip()
+                    ctx["username"] = username
+                    if token:
+                        # Validate token is still live against GitHub API
+                        try:
+                            check = await self.client.get(
+                                "https://api.github.com/user",
+                                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                                timeout=8.0,
+                            )
+                            if check.status_code == 200:
+                                os.environ["GH_TOKEN"] = token
+                                os.environ["GITHUB_TOKEN"] = token
+                                ctx["has_token"] = "true"
+                                # Mark connection active so future runs use it directly
+                                await self.client.patch(
+                                    f"{self.supabase_url}/rest/v1/github_connections?user_id=eq.{user_id}",
+                                    json={"is_active": True},
+                                    headers=self.headers,
+                                )
+                                logger.info(f"Configured GH_TOKEN/GITHUB_TOKEN for user {user_id[:8]} (@{username or 'github'})")
+                                break
+                            else:
+                                logger.warning(f"GitHub token for user {user_id[:8]} is expired/invalid (HTTP {check.status_code}); skipping.")
+                                # Mark stale token connection inactive
+                                await self.client.patch(
+                                    f"{self.supabase_url}/rest/v1/github_connections?user_id=eq.{user_id}",
+                                    json={"is_active": False},
+                                    headers=self.headers,
+                                )
+                        except Exception as check_err:
+                            logger.debug(f"Token validation skipped: {check_err}")
+                            os.environ["GH_TOKEN"] = token
+                            os.environ["GITHUB_TOKEN"] = token
+                            ctx["has_token"] = "true"
+                            break
+                    break  # row found but no token; stop looping
         except Exception as e:
             logger.warning(f"Failed to load GitHub token for user {user_id}: {e}")
 
