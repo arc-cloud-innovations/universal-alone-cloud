@@ -952,6 +952,7 @@ class GitHubAuthorizationApi(private val context: Context) {
             val ghToken = authManager.getGithubProviderToken()
                 ?: return@withContext Result.failure(Exception("GitHub OAuth token missing"))
 
+            val bearer = authManager.getAccessToken() ?: authManager.anonKey
             val url = URL("$DEFAULT_BACKEND_URL/v1/cloud/github/ssh-key/setup")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -959,10 +960,12 @@ class GitHubAuthorizationApi(private val context: Context) {
                 connectTimeout = 10000
                 readTimeout = 15000
                 setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $bearer")
             }
             val payload = JSONObject().apply {
                 put("github_token", ghToken)
                 put("title", title)
+                put("user_id", uid)
             }
             conn.outputStream.use { it.write(payload.toString().toByteArray()) }
 
@@ -977,30 +980,36 @@ class GitHubAuthorizationApi(private val context: Context) {
             val keyId = respJson.optLong("key_id", 0L)
             val pubKey = respJson.optString("public_key", "")
             val privKey = respJson.optString("private_key", "")
+            val savedToDb = respJson.optBoolean("saved_to_db", false)
 
-            val baseUrl = authManager.supabaseUrl
-            val anonKey = authManager.anonKey
-            val bearer = authManager.getAccessToken() ?: anonKey
-            val dbConn = (URL("$baseUrl/rest/v1/github_ssh_keys").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("apikey", anonKey)
-                setRequestProperty("Authorization", "Bearer $bearer")
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Prefer", "resolution=merge-duplicates")
+            if (!savedToDb) {
+                val baseUrl = authManager.supabaseUrl
+                val anonKey = authManager.anonKey
+                val dbConn = (URL("$baseUrl/rest/v1/github_ssh_keys?on_conflict=user_id,key_id").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $bearer")
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Prefer", "resolution=merge-duplicates")
+                }
+                val dbBody = JSONObject().apply {
+                    put("user_id", uid)
+                    put("key_id", keyId)
+                    put("title", title)
+                    put("public_key", pubKey)
+                    put("private_key", privKey)
+                    put("is_active", true)
+                }
+                dbConn.outputStream.use { it.write(dbBody.toString().toByteArray()) }
+                val dbCode = dbConn.responseCode
+                if (dbCode !in 200..299) {
+                    val errText = dbConn.errorStream?.bufferedReader()?.readText() ?: ""
+                    return@withContext Result.failure(Exception("Failed to save SSH key to Supabase ($dbCode): $errText"))
+                }
             }
-            val dbBody = JSONObject().apply {
-                put("user_id", uid)
-                put("key_id", keyId)
-                put("title", title)
-                put("public_key", pubKey)
-                put("private_key", privKey)
-                put("is_active", true)
-            }
-            dbConn.outputStream.use { it.write(dbBody.toString().toByteArray()) }
-            dbConn.responseCode
 
             Result.success(pubKey)
         } catch (e: Exception) {

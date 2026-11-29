@@ -903,12 +903,44 @@ async def setup_github_ssh_key(
         raise HTTPException(status_code=resp.status_code, detail=resp.text[:300])
 
     data = resp.json()
+    key_id = data.get("id")
+    resolved_title = data.get("title", title)
+
+    # Persist directly in Supabase github_ssh_keys using service role key
+    resolved_user_id = (body.get("user_id") or "").strip()
+    if not resolved_user_id and authorization:
+        try:
+            resolved_user_id = verify_supabase_jwt(authorization)["user_id"]
+        except Exception:
+            resolved_user_id = ""
+
+    saved_to_db = False
+    if resolved_user_id:
+        try:
+            sb, _, _ = _get_services()
+            await sb.insert(
+                "github_ssh_keys",
+                {
+                    "user_id": resolved_user_id,
+                    "key_id": key_id,
+                    "title": resolved_title,
+                    "public_key": public_key,
+                    "private_key": private_key,
+                    "is_active": True,
+                },
+                upsert=True,
+            )
+            saved_to_db = True
+        except Exception as db_err:
+            log_structured("github_ssh_key_db_save_error", user_id=resolved_user_id, error=str(db_err))
+
     return {
         "success": True,
-        "key_id": data.get("id"),
-        "title": data.get("title", title),
+        "key_id": key_id,
+        "title": resolved_title,
         "public_key": public_key,
         "private_key": private_key,
+        "saved_to_db": saved_to_db,
     }
 
 

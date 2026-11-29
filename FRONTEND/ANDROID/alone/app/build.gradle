@@ -13,8 +13,8 @@ android {
         applicationId "com.alone"
         minSdk 26
         targetSdk 36
-        versionCode 151
-        versionName "1.0.150"
+        versionCode 152
+        versionName "1.0.151"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
