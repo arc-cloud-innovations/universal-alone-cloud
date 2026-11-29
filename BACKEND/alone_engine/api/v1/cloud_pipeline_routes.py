@@ -890,6 +890,15 @@ async def setup_github_ssh_key(
     public_key = pub_bytes.decode("utf-8")
     private_key = priv_bytes.decode("utf-8")
 
+    resolved_user_id = (body.get("user_id") or "").strip()
+    if not resolved_user_id and authorization:
+        try:
+            resolved_user_id = verify_supabase_jwt(authorization)["user_id"]
+        except Exception:
+            resolved_user_id = ""
+
+    sb, _, _ = _get_services()
+
     async with _httpx.AsyncClient(timeout=12.0) as client:
         resp = await client.post(
             "https://api.github.com/user/keys",
@@ -899,25 +908,48 @@ async def setup_github_ssh_key(
             },
             json={"title": title, "key": public_key},
         )
-    if resp.status_code not in (200, 201):
-        raise HTTPException(status_code=resp.status_code, detail=resp.text[:300])
 
-    data = resp.json()
-    key_id = data.get("id")
-    resolved_title = data.get("title", title)
+        key_id = None
+        resolved_title = title
+        if resp.status_code in (200, 201):
+            data = resp.json()
+            key_id = data.get("id")
+            resolved_title = data.get("title", title)
+        elif resp.status_code in (403, 404) and resolved_user_id:
+            # GitHub App user tokens (ghu_) cannot call /user/keys; register as repo Deploy Keys instead
+            repo_rows = await sb.select(
+                "github_repositories",
+                f"user_id=eq.{resolved_user_id}&is_active=eq.true&select=full_name&limit=10",
+            )
+            deploy_registered = 0
+            for r_row in repo_rows or []:
+                full_name = str(r_row.get("full_name") or "").strip()
+                if not full_name or "/" not in full_name:
+                    continue
+                dk_resp = await client.post(
+                    f"https://api.github.com/repos/{full_name}/keys",
+                    headers={
+                        "Authorization": f"Bearer {gh_token}",
+                        "Accept": "application/vnd.github+json",
+                    },
+                    json={"title": title, "key": public_key, "read_only": False},
+                )
+                if dk_resp.status_code in (200, 201):
+                    deploy_registered += 1
+                    if key_id is None:
+                        key_id = dk_resp.json().get("id")
+            if deploy_registered == 0:
+                raise HTTPException(
+                    status_code=resp.status_code,
+                    detail="GitHub App token cannot add account SSH keys and no repo deploy keys could be registered. Use a Classic PAT with write:public_key or grant Administration:write on the GitHub App.",
+                )
+        else:
+            raise HTTPException(status_code=resp.status_code, detail=resp.text[:300])
 
     # Persist directly in Supabase github_ssh_keys using service role key
-    resolved_user_id = (body.get("user_id") or "").strip()
-    if not resolved_user_id and authorization:
-        try:
-            resolved_user_id = verify_supabase_jwt(authorization)["user_id"]
-        except Exception:
-            resolved_user_id = ""
-
     saved_to_db = False
     if resolved_user_id:
         try:
-            sb, _, _ = _get_services()
             await sb.insert(
                 "github_ssh_keys",
                 {
