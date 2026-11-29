@@ -236,6 +236,7 @@ async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
     branch = "main"
     token = _os.getenv("GITHUB_PAT", "").strip()
     username = ""
+    ssh_key_id = ""
     if user_id:
         try:
             conns = await sb.select("github_connections", f"user_id=eq.{user_id}&is_active=eq.true&limit=1")
@@ -250,9 +251,12 @@ async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
                     repo = str(repos[0]["full_name"]).strip()
                 if repos[0].get("default_branch"):
                     branch = str(repos[0]["default_branch"]).strip()
+            ssh_rows = await sb.select("github_ssh_keys", f"user_id=eq.{user_id}&is_active=eq.true&limit=1")
+            if ssh_rows and ssh_rows[0].get("key_id"):
+                ssh_key_id = str(ssh_rows[0]["key_id"])
         except Exception:
             pass
-    return {"repo": repo, "branch": branch, "token": token, "username": username}
+    return {"repo": repo, "branch": branch, "token": token, "username": username, "ssh_key_id": ssh_key_id}
 
 
 async def _github_list_root(repo: str = "ShaikLalSaidulu/ALONE", branch: str = "main", token: str = "") -> List[str]:
@@ -907,3 +911,18 @@ async def setup_github_ssh_key(
         "public_key": public_key,
         "private_key": private_key,
     }
+
+
+@router.get("/github/ssh-key/status")
+async def get_github_ssh_key_status(user_id: Optional[str] = None):
+    """Checks Supabase github_ssh_keys for an active SSH key for the given user_id."""
+    if not user_id:
+        return {"connected": False, "detail": "user_id required"}
+    sb, _, _ = _get_services()
+    try:
+        rows = await sb.select("github_ssh_keys", f"user_id=eq.{user_id}&is_active=eq.true&select=key_id,title,public_key,created_at&limit=1")
+        if rows:
+            return {"connected": True, "key": rows[0]}
+    except Exception as e:
+        return {"connected": False, "error": str(e)}
+    return {"connected": False}

@@ -432,21 +432,7 @@ class AntigravityCloudDaemon:
             },
         }
 
-        try:
-            url = f"{self.supabase_url}/rest/v1/automation_workers"
-            resp = await self.client.post(
-                url,
-                json=payload,
-                headers={**self.headers, "Prefer": "resolution=merge-duplicates,return=representation"},
-            )
-            if resp.status_code in (200, 201):
-                logger.debug("Heartbeat synchronized to Supabase Cloud.")
-            else:
-                logger.warning(f"Heartbeat response {resp.status_code}: {resp.text}")
-        except Exception as e:
-            logger.error(f"Failed to post heartbeat to Supabase: {e}")
-
-        # Sync new pipeline tables: agent_connections + agent_workspaces
+        # Sync new pipeline tables: agent_connections + agent_workspaces (automation_workers was retired)
         if owner_uid:
             try:
                 if not self._registered_cloud_conn:
@@ -573,6 +559,29 @@ class AntigravityCloudDaemon:
         except Exception as e:
             logger.error(f"Failed to insert verification report for {task_id}: {e}")
 
+    async def _configure_github_ssh_for_user(self, user_id: Optional[str]) -> Optional[str]:
+        """Fetches the user's active Ed25519 SSH private key from Supabase github_ssh_keys and configures GIT_SSH_COMMAND."""
+        if not user_id:
+            return None
+        try:
+            url = f"{self.supabase_url}/rest/v1/github_ssh_keys?user_id=eq.{user_id}&is_active=eq.true&select=private_key&limit=1"
+            resp = await self.client.get(url, headers=self.headers)
+            if resp.status_code == 200 and resp.json():
+                priv_key = resp.json()[0].get("private_key", "").strip()
+                if priv_key:
+                    key_path = f"/tmp/alone_github_{user_id[:8]}_ed25519"
+                    with open(key_path, "w", encoding="utf-8") as kf:
+                        kf.write(priv_key + "\n")
+                    os.chmod(key_path, 0o600)
+                    os.environ["GIT_SSH_COMMAND"] = (
+                        f"ssh -i {key_path} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+                    )
+                    logger.info(f"Configured direct GitHub SSH key for user {user_id[:8]} at {key_path}")
+                    return key_path
+        except Exception as e:
+            logger.warning(f"Failed to configure GitHub SSH key for user {user_id}: {e}")
+        return None
+
     async def execute_task(self, task: Dict[str, Any]):
         """Executes a claimed task against Antigravity CLI and streams to Supabase."""
         task_id = task["task_id"]
@@ -590,6 +599,7 @@ class AntigravityCloudDaemon:
         last_git_status = None
         active_ws = self.bridge.workspace_manager.active_workspace
         task_user_id = task.get("user_id") or await self._resolve_owner_user_id()
+        await self._configure_github_ssh_for_user(task_user_id)
         conv_id = task.get("agent_session_id") or task.get("project_id") or "alone-default-conv"
         dual_bundle: Optional[Dict[str, Any]] = None
 
