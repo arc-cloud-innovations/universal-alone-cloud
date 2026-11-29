@@ -398,6 +398,20 @@ class AloneDigitalAssistantController private constructor(private val appContext
         if (cleanGoal.isBlank()) return
 
         cancelActiveInferenceAndAudio()
+        runTaskInAntigravity(
+            cleanGoal = cleanGoal,
+            executionGoal = cleanGoal,
+            planSteps = emptyList(),
+            approvedMarkdown = null,
+            includeUserTurn = true
+        )
+    }
+
+    private fun dispatchAntigravityPlanOnly(goal: String) {
+        val cleanGoal = goal.trim()
+        if (cleanGoal.isBlank()) return
+
+        cancelActiveInferenceAndAudio()
 
         val planTurnId = "plan_${System.currentTimeMillis()}"
         val userTurnId = "user_${System.currentTimeMillis() + 1}"
@@ -635,34 +649,65 @@ class AloneDigitalAssistantController private constructor(private val appContext
             cleanGoal
         }
 
-        val taskTurnId = "task_agent_${System.currentTimeMillis()}"
+        runTaskInAntigravity(
+            cleanGoal = cleanGoal,
+            executionGoal = executionGoal,
+            planSteps = planSteps,
+            approvedMarkdown = approvedMarkdown,
+            includeUserTurn = false
+        )
+    }
+
+    private fun runTaskInAntigravity(
+        cleanGoal: String,
+        executionGoal: String,
+        planSteps: List<String>,
+        approvedMarkdown: String?,
+        includeUserTurn: Boolean
+    ) {
+        val nowMs = System.currentTimeMillis()
+        val userTurn = if (includeUserTurn) {
+            AssistantChatTurn(
+                id = "user_$nowMs",
+                role = "user",
+                content = cleanGoal,
+                modelName = "User Task",
+                timestampMs = nowMs
+            )
+        } else null
+
+        val taskTurnId = "task_agent_${nowMs + 1}"
         val initialAgentTurn = AssistantChatTurn(
             id = taskTurnId,
             role = "assistant",
-            content = "Dispatching approved plan to Antigravity on macOS host...",
+            content = "Dispatching task directly to Antigravity CLI...",
             modelName = _uiState.value.activeModelLabel,
             actionLabel = "ANTIGRAVITY_TASK",
             status = com.alone.cloud.AntigravityTurnStatus.STREAMING,
             steps = emptyList(),
             latencyMs = 0L,
-            timestampMs = System.currentTimeMillis()
+            timestampMs = nowMs + 1
         )
 
         _uiState.update { state ->
+            val newTurns = listOfNotNull(userTurn, initialAgentTurn)
             state.copy(
                 phase = DigitalAssistantPhase.THINKING,
                 isGeneratingPlan = false,
-                statusText = "Executing approved plan...",
-                secondaryDisplayText = "Plan approved — executing steps on macOS host...",
+                statusText = if (includeUserTurn) "Running in Antigravity CLI..." else "Executing approved plan...",
+                primaryDisplayText = cleanGoal,
+                secondaryDisplayText = "Executing task via Antigravity CLI...",
+                isShowingAssistantReply = true,
                 pendingPlanGoal = null,
                 pendingPlanMarkdown = null,
                 pendingPlanSteps = emptyList(),
-                lastActionBanner = "EXECUTING APPROVED PLAN",
-                messages = state.messages + initialAgentTurn
+                generatedPdfReport = null,
+                lastActionBanner = if (includeUserTurn) "EXECUTING IN ANTIGRAVITY CLI" else "EXECUTING APPROVED PLAN",
+                messages = state.messages + newTurns
             )
         }
 
-        speakIfAllowed("Plan approved, sir. Executing the planned steps now.")
+        speakIfAllowed(if (includeUserTurn) "Executing your task in Antigravity CLI, sir." else "Plan approved, sir. Executing the planned steps now.")
 
         scope.launch(Dispatchers.IO) {
             val user = com.alone.auth.SupabaseAuthManager.getInstance(appContext).currentUserState.value
@@ -700,7 +745,7 @@ class AloneDigitalAssistantController private constructor(private val appContext
                         }
                     }
                 }
-                if (!cloudClient.fetchWorkerStatus().isOnline || isGitHubAccountTask) {
+                if (!cloudClient.fetchWorkerStatus().isOnline) {
                     launch {
                         cloudClient.triggerCloudExecution(taskId)
                         Unit
