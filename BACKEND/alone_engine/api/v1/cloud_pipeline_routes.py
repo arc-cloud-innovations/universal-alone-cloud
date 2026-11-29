@@ -126,8 +126,7 @@ async def get_connections_status(authorization: Optional[str] = Header(None)):
     user = verify_supabase_jwt(authorization)
     db, _, _ = _get_services()
     conns = await db.select("agent_connections", f"user_id=eq.{user['user_id']}&order=last_heartbeat_at.desc&limit=5")
-    workers = await db.select("automation_workers", "order=last_heartbeat.desc&limit=5")
-    return {"success": True, "connections": conns, "workers": workers}
+    return {"success": True, "connections": conns, "workers": []}
 
 
 @router.post("/tasks")

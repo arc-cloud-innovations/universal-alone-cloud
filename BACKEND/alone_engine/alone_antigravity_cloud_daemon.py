@@ -770,8 +770,10 @@ class AntigravityCloudDaemon:
                     project_id=project_id,
                 )
             )
+            quota_redirected = False
+
             async def _consume_stream() -> None:
-                nonlocal seq, full_response, last_git_status
+                nonlocal seq, full_response, last_git_status, quota_redirected
                 async for ev in stream_gen:
                     seq += 1
                     ev_name = ev.get("event", "automation.task.progress")
@@ -805,6 +807,7 @@ class AntigravityCloudDaemon:
 
                     # ── AGY quota hit: auto-redirect to Vercel Cloud execution ──
                     if self._is_quota_error(full_response) or self._is_quota_error(msg):
+                        quota_redirected = True
                         logger.warning(f"[{task_id}] AGY quota reached — auto-routing to Vercel Cloud execution.")
                         await self.record_event(
                             task_id=task_id,
@@ -856,6 +859,10 @@ class AntigravityCloudDaemon:
                             "is_resumable": True,
                         },
                     )
+
+            if quota_redirected:
+                logger.info(f"==> Task [{task_id}] handed off to Vercel Cloud due to AGY quota; skipping local completion.")
+                return
 
             # Verify execution using real git diff + output evidence
             if not last_git_status:
