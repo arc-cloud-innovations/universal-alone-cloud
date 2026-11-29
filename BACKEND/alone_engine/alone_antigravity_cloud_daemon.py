@@ -755,11 +755,31 @@ class AntigravityCloudDaemon:
                 except Exception as dual_err:
                     logger.debug(f"Dual-chat pre-sync note: {dual_err}")
 
-            # Always require explicit user Yes/No confirmation before running Antigravity CLI
-            # (skip only for read-only PHONE_PLAN or explicit "Yes, I confirm..." follow-ups)
+            # Approval gate logic:
+            #  - PHONE_PLAN (read-only) → never ask
+            #  - "Yes, I confirm…" follow-up → never ask (user already confirmed)
+            #  - User explicitly asked for a destructive action (delete/remove/drop/…) → auto-approve
+            #    (the user's own words ARE the confirmation; asking again is redundant)
+            #  - Any other PHONE_CHAT task → show Yes/No card and wait
             _, policy_rule = evaluate_action_policy("TASK_GOAL", goal)
             is_confirm_followup = goal.strip().lower().startswith("yes, i confirm")
-            requires_apr = (not is_plan_only) and (not is_confirm_followup)
+
+            _DESTRUCTIVE_KEYWORDS = (
+                "delete", "remove", "drop", "erase", "wipe", "purge", "destroy",
+                "uninstall", "revoke", "terminate", "kill", "shutdown", "nuke",
+                "rm -rf", "rm -r", "git rm", "truncate", "format",
+                "clear all", "reset all", "factory reset",
+            )
+            goal_lower = goal.strip().lower()
+            is_user_requested_destructive = any(kw in goal_lower for kw in _DESTRUCTIVE_KEYWORDS)
+
+            if is_plan_only or is_confirm_followup or is_user_requested_destructive:
+                requires_apr = False
+                if is_user_requested_destructive and not (is_plan_only or is_confirm_followup):
+                    logger.info(f"[{task_id}] Auto-approved: user explicitly requested destructive action.")
+            else:
+                requires_apr = True
+
             if requires_apr and not policy_rule:
                 policy_rule = "USER_CONFIRMATION"
 
