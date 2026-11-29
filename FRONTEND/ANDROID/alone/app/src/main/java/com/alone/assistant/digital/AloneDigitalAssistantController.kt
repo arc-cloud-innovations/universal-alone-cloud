@@ -1154,8 +1154,15 @@ class AloneDigitalAssistantController private constructor(private val appContext
             val ok = cloudClient.resolveApproval(apr.taskId, apr.approvalId, approved)
             withContext(Dispatchers.Main) {
                 if (ok) {
+                    _uiState.update {
+                        it.copy(
+                            statusText = if (approved) "Approved · Resuming Antigravity CLI..." else "Rejected · Task cancelled",
+                            lastActionBanner = if (approved) "APPROVED" else "CANCELLED"
+                        )
+                    }
                     speakIfAllowed(if (approved) "Approved, sir. Resuming execution." else "Rejected, sir. Task cancelled.")
                 } else {
+                    _uiState.update { it.copy(pendingApproval = apr) }
                     speakIfAllowed("I could not submit your approval decision, sir.")
                 }
             }
@@ -1497,8 +1504,22 @@ class AloneDigitalAssistantController private constructor(private val appContext
         val query = rawQuery.trim()
         if (query.isBlank()) return
 
-        // Verified Task & Feature Status Intelligence
+        // If an approval card is active and user replies Yes/No via voice or chat, resolve it directly
         val lower = query.lowercase()
+        if (_uiState.value.pendingApproval != null) {
+            when (lower) {
+                "yes", "yeah", "yep", "approve", "approved", "confirm", "proceed", "ok", "okay", "allow", "y" -> {
+                    resolvePendingApproval(true)
+                    return
+                }
+                "no", "nope", "deny", "denied", "reject", "rejected", "cancel", "stop", "n" -> {
+                    resolvePendingApproval(false)
+                    return
+                }
+            }
+        }
+
+        // Verified Task & Feature Status Intelligence
         if (lower.contains("task status") || lower.contains("feature status") || lower.contains("features status") || lower.contains("what is running")) {
             val userTurn = AssistantChatTurn(role = "user", content = query, modelName = "User Query")
             _uiState.update { it.copy(messages = it.messages + userTurn, phase = DigitalAssistantPhase.THINKING, statusText = "Checking live task records...") }

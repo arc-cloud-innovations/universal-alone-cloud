@@ -327,23 +327,86 @@ class AntigravityCloudClient private constructor(private val appContext: Context
     }
 
     /**
-     * Resolves a task-scoped approval request via Vercel.
+     * Resolves a task-scoped approval request via Vercel, with direct Supabase REST fallback.
      */
     suspend fun resolveApproval(taskId: String, approvalId: String, approved: Boolean): Boolean = withContext(Dispatchers.IO) {
-        val token = getFreshAccessToken() ?: return@withContext false
-        try {
-            val url = URL("$VERCEL_BASE_URL/v1/cloud/tasks/$taskId/approvals/$approvalId")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 4000
-                readTimeout = 5000
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Authorization", "Bearer $token")
+        val token = getFreshAccessToken()
+        if (token != null) {
+            try {
+                val url = URL("$VERCEL_BASE_URL/v1/cloud/tasks/$taskId/approvals/$approvalId")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 8000
+                    readTimeout = 15000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                conn.outputStream.use { it.write(JSONObject().put("approved", approved).toString().toByteArray()) }
+                val code = conn.responseCode
+                Log.i(TAG, "resolveApproval($taskId, $approvalId, $approved) -> Vercel HTTP $code")
+                if (code in 200..299) {
+                    return@withContext true
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "resolveApproval Vercel error: ${e.message}")
             }
-            conn.outputStream.use { it.write(JSONObject().put("approved", approved).toString().toByteArray()) }
-            conn.responseCode in 200..299
-        } catch (_: Exception) {
+        }
+
+        // Direct Supabase REST fallback so approval decision always reaches the daemon
+        try {
+            val bearer = userBearerToken()
+            val nowMs = System.currentTimeMillis()
+            val newAprStatus = if (approved) "APPROVED" else "REJECTED"
+            val newTaskStatus = if (approved) "RUNNING" else "CANCELLED"
+
+            val aprUrl = URL("$SUPABASE_URL/rest/v1/automation_approvals?approval_id=eq.$approvalId&task_id=eq.$taskId")
+            val aprConn = (aprUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "PATCH"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 8000
+                setRequestProperty("apikey", anonKey())
+                setRequestProperty("Authorization", "Bearer $bearer")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "return=minimal")
+            }
+            aprConn.outputStream.use {
+                it.write(
+                    JSONObject()
+                        .put("status", newAprStatus)
+                        .put("resolved_at_ms", nowMs)
+                        .toString()
+                        .toByteArray()
+                )
+            }
+            val aprCode = aprConn.responseCode
+
+            val taskUrl = URL("$SUPABASE_URL/rest/v1/automation_tasks?task_id=eq.$taskId")
+            val taskConn = (taskUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "PATCH"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 8000
+                setRequestProperty("apikey", anonKey())
+                setRequestProperty("Authorization", "Bearer $bearer")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "return=minimal")
+            }
+            taskConn.outputStream.use {
+                it.write(
+                    JSONObject()
+                        .put("status", newTaskStatus)
+                        .put("updated_at_ms", nowMs)
+                        .toString()
+                        .toByteArray()
+                )
+            }
+            val taskCode = taskConn.responseCode
+            Log.i(TAG, "resolveApproval Supabase fallback -> apr=$aprCode task=$taskCode")
+            aprCode in 200..299 || taskCode in 200..299
+        } catch (e: Exception) {
+            Log.e(TAG, "resolveApproval Supabase fallback failed: ${e.message}")
             false
         }
     }
@@ -776,7 +839,7 @@ class AntigravityCloudClient private constructor(private val appContext: Context
     fun streamTaskProgress(taskId: String) = kotlinx.coroutines.flow.flow {
         var isFinished = false
         var attempts = 0
-        val maxAttempts = 240 // up to 120 seconds timeout
+        val maxAttempts = 600 // up to 300 seconds timeout
 
         while (!isFinished && attempts < maxAttempts) {
             attempts++
@@ -784,7 +847,14 @@ class AntigravityCloudClient private constructor(private val appContext: Context
             val steps = fetchTaskSteps(taskId)
             val finished = status in listOf("SUCCEEDED", "FAILED", "COMPLETED", "CANCELLED")
             val artifact = if (finished) fetchVerificationReport(taskId) else null
-            val pendingApproval = if (status == "WAITING_FOR_APPROVAL") fetchPendingApproval(taskId) else null
+            val pendingApproval = if (status == "WAITING_FOR_APPROVAL") {
+                fetchPendingApproval(taskId) ?: AntigravityApprovalRequest(
+                    approvalId = "task_$taskId",
+                    taskId = taskId,
+                    actionType = "USER_CONFIRMATION",
+                    description = "Allow Antigravity CLI to execute this task?"
+                )
+            } else null
             val dualChatSaved = if (finished) fetchSavedDualChatOutput(taskId) else null
 
             // Prefer saved dual-chat output or actual Antigravity response text
