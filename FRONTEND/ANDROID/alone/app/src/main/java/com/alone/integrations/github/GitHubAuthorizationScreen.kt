@@ -438,6 +438,70 @@ fun GitHubAuthorizationScreen(
                                             )
                                         }
                                     }
+
+                                    // SSH Key setup
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    var sshStatus by remember { mutableStateOf("") }
+                                    var sshLoading by remember { mutableStateOf(false) }
+                                    LaunchedEffect(inst.installationId) {
+                                        val existing = authorizationManager.api.getGitHubSshKeyStatus()
+                                        if (!existing.isNullOrBlank()) {
+                                            sshStatus = existing
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                sshLoading = true
+                                                sshStatus = "Setting up SSH key…"
+                                                val res = authorizationManager.api.setupGitHubSshKey("ALONE Cloud Engine")
+                                                sshLoading = false
+                                                if (res.isSuccess) {
+                                                    sshStatus = "✓ SSH key registered on GitHub"
+                                                    Toast.makeText(context, "SSH key registered!", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    sshStatus = "✗ ${res.exceptionOrNull()?.message}"
+                                                    Toast.makeText(context, "SSH setup failed: ${res.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        },
+                                        enabled = !sshLoading,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF22C55E).copy(alpha = 0.6f))
+                                    ) {
+                                        if (sshLoading) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = Color(0xFF22C55E)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.Key,
+                                                contentDescription = null,
+                                                tint = Color(0xFF22C55E),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        }
+                                        Text(
+                                            text = "Setup SSH Key",
+                                            fontFamily = AloneFonts.Alkatra,
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF22C55E)
+                                        )
+                                    }
+                                    if (sshStatus.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = sshStatus,
+                                            fontFamily = AloneFonts.Bentham,
+                                            fontSize = 11.sp,
+                                            color = if (sshStatus.startsWith("✓")) Color(0xFF22C55E) else Color(0xFFF87171)
+                                        )
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(10.dp))

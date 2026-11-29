@@ -511,10 +511,10 @@ class SupabaseAuthManager private constructor(context: Context) {
             val digest = md.digest(verifier.toByteArray(Charsets.US_ASCII))
             val challenge = Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 
-            "$supabaseUrl/auth/v1/authorize?provider=github&scopes=repo%20read:org%20read:user%20user:email&redirect_to=$redirectUrl&code_challenge=$challenge&code_challenge_method=S256"
+            "$supabaseUrl/auth/v1/authorize?provider=github&scopes=repo%20workflow%20read:org%20user%20delete_repo&redirect_to=$redirectUrl&code_challenge=$challenge&code_challenge_method=S256"
         } catch (e: Exception) {
             Log.w(TAG, "Error generating PKCE for GitHub auth: ${e.message}")
-            "$supabaseUrl/auth/v1/authorize?provider=github&scopes=repo%20read:org%20read:user%20user:email&redirect_to=$redirectUrl"
+            "$supabaseUrl/auth/v1/authorize?provider=github&scopes=repo%20workflow%20read:org%20user%20delete_repo&redirect_to=$redirectUrl"
         }
     }
 
@@ -528,7 +528,7 @@ class SupabaseAuthManager private constructor(context: Context) {
             if (token.isNullOrBlank()) {
                 return@withContext Result.success(getGithubAuthUrl(redirectUrl))
             }
-            val endpoint = "$supabaseUrl/auth/v1/user/identities/authorize?provider=github&scopes=repo%20read:org%20read:user%20user:email&redirect_to=$redirectUrl&skip_http_redirect=true"
+            val endpoint = "$supabaseUrl/auth/v1/user/identities/authorize?provider=github&scopes=repo%20workflow%20read:org%20user%20delete_repo&redirect_to=$redirectUrl&skip_http_redirect=true"
             val conn = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", anonKey)

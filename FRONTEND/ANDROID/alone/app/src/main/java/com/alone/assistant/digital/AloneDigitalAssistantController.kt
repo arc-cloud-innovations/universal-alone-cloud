@@ -504,6 +504,38 @@ class AloneDigitalAssistantController private constructor(private val appContext
                         val isDone = progress.isFinished
                         val status = progress.status
                         val stepCount = progress.steps.size
+                        val summary = progress.finalSummary?.lowercase() ?: ""
+                        val isQuotaError = summary.contains("individual quota reached")
+                            || summary.contains("quota reached")
+                            || summary.contains("upgrade your subscription")
+                            || summary.contains("increase your limits")
+
+                        if (isQuotaError && isDone) {
+                            // Quota hit on agy plan — immediately auto-route to Cloud Run
+                            planFinalized = true
+                            launch { cloudClient.triggerCloudExecution(planTaskId) }
+                            withContext(Dispatchers.Main) {
+                                _uiState.update { state ->
+                                    val fallbackSteps = generateExecutionPlan(cleanGoal)
+                                    val cloudPlan = formatAntigravityPlanDocument(cleanGoal, fallbackSteps)
+                                    val updatedPlanTurn = initialPlanTurn.copy(content = cloudPlan)
+                                    state.copy(
+                                        phase = DigitalAssistantPhase.IDLE,
+                                        isGeneratingPlan = false,
+                                        activeTaskId = planTaskId,
+                                        pendingPlanGoal = cleanGoal,
+                                        pendingPlanMarkdown = cloudPlan,
+                                        pendingPlanSteps = fallbackSteps,
+                                        statusText = "Cloud Plan ready — routing to ALONE Cloud Execution",
+                                        secondaryDisplayText = "AGY quota reached — tap Proceed to run via Cloud (Vercel + GitHub).",
+                                        lastActionBanner = "CLOUD EXECUTION READY",
+                                        messages = state.messages.map { if (it.id == planTurnId) updatedPlanTurn else it }
+                                    )
+                                }
+                                speakIfAllowed("Cloud plan ready, sir. AGY quota reached — tap Proceed to run via ALONE Cloud.")
+                            }
+                            return@collect
+                        }
 
                         if (!isDone) {
                             withContext(Dispatchers.Main) {
@@ -675,11 +707,24 @@ class AloneDigitalAssistantController private constructor(private val appContext
                     }
                 } else {
                     launch {
-                        kotlinx.coroutines.delay(12_000L)
+                        // Fast quota check at 5s, then again at 12s for reliability
+                        kotlinx.coroutines.delay(5_000L)
+                        val (st5, summary5) = cloudClient.getTaskStatus(taskId)
+                        val quotaHitEarly = summary5?.lowercase()?.let {
+                            it.contains("individual quota reached") || it.contains("quota reached")
+                                || it.contains("upgrade your subscription") || it.contains("increase your limits")
+                        } == true
+                        if (quotaHitEarly) {
+                            Log.w("AloneDigitalCtrl", "AGY quota detected at 5s — auto Cloud Run for [$taskId]")
+                            cloudClient.triggerCloudExecution(taskId)
+                            return@launch
+                        }
+                        kotlinx.coroutines.delay(7_000L) // total 12s
                         val (st, summary) = cloudClient.getTaskStatus(taskId)
                         val macStillOnline = cloudClient.fetchWorkerStatus().isOnline
                         val quotaHit = summary?.lowercase()?.let {
-                            it.contains("individual quota reached") || it.contains("quota reached") || it.contains("upgrade your subscription")
+                            it.contains("individual quota reached") || it.contains("quota reached")
+                                || it.contains("upgrade your subscription") || it.contains("increase your limits")
                         } == true
                         if (st in listOf("PENDING", "CREATED") || (st in listOf("RUNNING", "IN_PROGRESS") && !macStillOnline) || quotaHit) {
                             cloudClient.triggerCloudExecution(taskId)
@@ -696,6 +741,23 @@ class AloneDigitalAssistantController private constructor(private val appContext
                     val status  = progress.status
                     val stepCount = progress.steps.size
                     val approval = progress.pendingApproval
+
+                    // ── Instant quota detection mid-stream: auto Cloud Run ──
+                    val summaryLower = progress.finalSummary?.lowercase() ?: ""
+                    val isQuotaMidStream = summaryLower.contains("individual quota reached")
+                        || summaryLower.contains("quota reached")
+                        || summaryLower.contains("upgrade your subscription")
+                        || summaryLower.contains("increase your limits")
+                    if (isQuotaMidStream) {
+                        Log.w("AloneDigitalCtrl", "AGY quota detected in stream — auto Cloud Run for [$taskId]")
+                        launch { cloudClient.triggerCloudExecution(taskId) }
+                        withContext(Dispatchers.Main) {
+                            _uiState.update { state ->
+                                state.copy(statusText = "AGY quota reached — routing to Cloud Execution…")
+                            }
+                        }
+                        return@collect
+                    }
 
                     val displayText = when {
                         status == "WAITING_FOR_APPROVAL" -> "Waiting for your approval: ${approval?.description ?: "Sensitive operation"}"

@@ -27,7 +27,7 @@ class GitHubAuthorizationManager private constructor(private val context: Contex
         }
     }
 
-    private val api = GitHubAuthorizationApi(context)
+    val api = GitHubAuthorizationApi(context)
     private val authManager = SupabaseAuthManager.getInstance(context)
 
     private val _statusState = MutableStateFlow<GitHubAuthorizationStatus?>(null)

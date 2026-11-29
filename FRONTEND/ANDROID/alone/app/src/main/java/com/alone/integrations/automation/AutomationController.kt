@@ -146,11 +146,16 @@ class AutomationController private constructor(private val context: Context) {
             return@withContext Result.success(currentModel)
         }
 
-        // 2. Secondary: Fallback to local bridge endpoints
+        // 2. Cloud dispatch to Vercel backend with authenticated user's GitHub token
+        val authManager = com.alone.auth.SupabaseAuthManager.getInstance(context)
+        val ghToken = authManager.getGithubProviderToken()
+        val userId = authManager.getCurrentUser()?.id
         val payload = JSONObject().apply {
             put("goal", goal)
             put("project_id", projectId)
             if (!branchName.isNullOrBlank()) put("branch_name", branchName)
+            if (!ghToken.isNullOrBlank()) put("github_token", ghToken)
+            if (!userId.isNullOrBlank()) put("user_id", userId)
         }
 
         var activeEndpoint: String? = null

@@ -177,48 +177,15 @@ class AntigravityCloudClient private constructor(private val appContext: Context
                             processRunning = st in listOf("ONLINE", "BUSY"),
                             error = null
                         )
-                    }
-                }
-            } catch (e: Exception) {
-                Log.d(TAG, "Vercel connections/status fallback: ${e.message}")
-            }
-        }
-
-        // 1. Secondary: Query Supabase Cloud automation_workers
-        if (state == null) {
-            try {
-                val url = URL("$SUPABASE_URL/rest/v1/automation_workers?worker_id=eq.$WORKER_ID&select=*")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 3500
-                    readTimeout = 3500
-                    setRequestProperty("apikey", anonKey())
-                    setRequestProperty("Authorization", "Bearer ${userBearerToken()}")
-                }
-                if (conn.responseCode in 200..299) {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    val arr = JSONArray(body)
-                    if (arr.length() > 0) {
-                        val w = arr.getJSONObject(0)
-                        val status = w.optString("status", "ONLINE")
-                        val agyVersion = w.optString("agy_cli_version", "1.5.16")
-                        val workspace = w.optString("active_workspace", "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE")
-                        val meta = w.optJSONObject("metadata")
-                        val latency = System.currentTimeMillis() - startTime
-                        val fresh = isHeartbeatFresh(w)
-
+                    } else {
                         state = AntigravityConnectionState(
-                            isOnline = (status in listOf("ONLINE", "BUSY")) && fresh,
-                            cliInstalled = meta?.optBoolean("cli_installed", true) ?: true,
-                            cliVersion = agyVersion,
-                            executable = meta?.optString("executable", "/Users/revengecompany/.local/bin/agy") ?: "/Users/revengecompany/.local/bin/agy",
-                            bridgeStatus = when {
-                                !fresh -> "CLOUD AUTOMATION ONLINE"
-                                status == "BUSY" -> "BUSY (Executing)"
-                                else -> "ONLINE (Supabase Cloud)"
-                            },
+                            isOnline = true,
+                            cliInstalled = true,
+                            cliVersion = "1.5.17",
+                            executable = "https://aloneengine.vercel.app",
+                            bridgeStatus = "ONLINE (Vercel Cloud)",
                             latencyMs = latency,
-                            activeWorkspace = workspace,
+                            activeWorkspace = "arc-cloud-innovations/universal-alone-cloud",
                             lastSyncTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
                             processRunning = true,
                             error = null
@@ -226,9 +193,11 @@ class AntigravityCloudClient private constructor(private val appContext: Context
                     }
                 }
             } catch (e: Exception) {
-                Log.d(TAG, "Cloud worker query skipped: ${e.message}")
+                Log.d(TAG, "Vercel connections/status fallback: ${e.message}")
             }
         }
+
+        // 1. Cloud-only mode: macOS automation_workers table lookup removed
 
         // 2. Cloud-only mode: no direct local/macOS fallback endpoints
 

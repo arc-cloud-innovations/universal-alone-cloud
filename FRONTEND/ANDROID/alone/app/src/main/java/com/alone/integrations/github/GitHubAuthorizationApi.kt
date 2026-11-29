@@ -166,6 +166,13 @@ class GitHubAuthorizationApi(private val context: Context) {
                 } catch (_: Exception) { }
             }
 
+            if (reposList.isEmpty()) {
+                val dbRepos = supabaseGet("github_repositories?user_id=eq.$uid&order=updated_at.desc")
+                for (i in 0 until dbRepos.length()) {
+                    dbRepos.optJSONObject(i)?.let { reposList.add(GitHubRepository.fromJson(it)) }
+                }
+            }
+
             if (userProfile == null) {
                 userProfile = if (connObj != null) {
                     val ghUsername = connObj.optString("github_username", "")
@@ -408,6 +415,8 @@ class GitHubAuthorizationApi(private val context: Context) {
                 } catch (_: Exception) { }
             }
 
+
+
             // 2. Upsert github_connections row for this user
             val connCheck = (URL("$baseUrl/rest/v1/github_connections?user_id=eq.$uid&is_active=eq.true&limit=1").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -507,6 +516,8 @@ class GitHubAuthorizationApi(private val context: Context) {
                     }
                 } catch (_: Exception) { }
             }
+
+
             if (repos.isNotEmpty()) {
                 (URL("$baseUrl/rest/v1/github_repositories?user_id=eq.$uid").openConnection() as HttpURLConnection).apply {
                     requestMethod = "DELETE"
@@ -928,6 +939,104 @@ class GitHubAuthorizationApi(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "ingestUserRAG error", e)
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Generates an Ed25519 SSH keypair via Vercel, registers the public key on GitHub,
+     * and stores the keypair in Supabase `github_ssh_keys` for the authenticated user.
+     */
+    suspend fun setupGitHubSshKey(title: String = "ALONE Cloud Engine"): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val uid = authManager.getCurrentUser()?.id ?: return@withContext Result.failure(Exception("Not authenticated"))
+            val ghToken = authManager.getGithubProviderToken()
+                ?: return@withContext Result.failure(Exception("GitHub OAuth token missing"))
+
+            val url = URL("$DEFAULT_BACKEND_URL/v1/cloud/github/ssh-key/setup")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 10000
+                readTimeout = 15000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("github_token", ghToken)
+                put("title", title)
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respStr = BufferedReader(InputStreamReader(stream)).readText()
+            if (code !in 200..299) {
+                return@withContext Result.failure(Exception("SSH key setup failed ($code): $respStr"))
+            }
+
+            val respJson = JSONObject(respStr)
+            val keyId = respJson.optLong("key_id", 0L)
+            val pubKey = respJson.optString("public_key", "")
+            val privKey = respJson.optString("private_key", "")
+
+            val baseUrl = authManager.supabaseUrl
+            val anonKey = authManager.anonKey
+            val bearer = authManager.getAccessToken() ?: anonKey
+            val dbConn = (URL("$baseUrl/rest/v1/github_ssh_keys").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $bearer")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "resolution=merge-duplicates")
+            }
+            val dbBody = JSONObject().apply {
+                put("user_id", uid)
+                put("key_id", keyId)
+                put("title", title)
+                put("public_key", pubKey)
+                put("private_key", privKey)
+                put("is_active", true)
+            }
+            dbConn.outputStream.use { it.write(dbBody.toString().toByteArray()) }
+            dbConn.responseCode
+
+            Result.success(pubKey)
+        } catch (e: Exception) {
+            Log.e(TAG, "setupGitHubSshKey error", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Checks Supabase `github_ssh_keys` for an active SSH key belonging to the current user.
+     */
+    suspend fun getGitHubSshKeyStatus(): String? = withContext(Dispatchers.IO) {
+        try {
+            val uid = authManager.getCurrentUser()?.id ?: return@withContext null
+            val baseUrl = authManager.supabaseUrl
+            val anonKey = authManager.anonKey
+            val bearer = authManager.getAccessToken() ?: anonKey
+            val url = URL("$baseUrl/rest/v1/github_ssh_keys?user_id=eq.$uid&is_active=eq.true&select=key_id,title&limit=1")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $bearer")
+            }
+            if (conn.responseCode !in 200..299) return@withContext null
+            val resp = BufferedReader(InputStreamReader(conn.inputStream)).readText()
+            val arr = org.json.JSONArray(resp)
+            if (arr.length() == 0) return@withContext null
+            val row = arr.getJSONObject(0)
+            val title = row.optString("title", "ALONE Cloud Engine")
+            val keyId = row.optLong("key_id", 0L)
+            "✓ SSH Key Active: $title (ID: $keyId)"
+        } catch (e: Exception) {
+            Log.w(TAG, "getGitHubSshKeyStatus error: ${e.message}")
+            null
         }
     }
 }
