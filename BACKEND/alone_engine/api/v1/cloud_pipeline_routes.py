@@ -9,7 +9,7 @@ Coordinates:
 import time
 import uuid
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Body, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from cloud.supabase_client import SupabaseServiceClient
@@ -519,10 +519,11 @@ async def _verify_with_github_copilot(goal: str, executed_result: str, repo: str
 @router.post("/tasks/{task_id}/execute-cloud")
 async def execute_task_in_cloud(
     task_id: str,
+    payload: Optional[Dict[str, Any]] = Body(default=None),
     authorization: Optional[str] = Header(None),
 ):
     """Executes a Supabase automation_tasks item directly in the Cloud (Vercel + Supabase)
-    when the local macOS host is closed, asleep, or offline."""
+    when the local macOS host is closed, asleep, or offline, or on AGY quota handoff."""
     sb, orchestrator, _ = _get_services()
 
     rows = await sb.select("automation_tasks", f"task_id=eq.{task_id}&limit=1")
@@ -530,10 +531,13 @@ async def execute_task_in_cloud(
         raise HTTPException(status_code=404, detail="Task not found")
     task = rows[0]
 
+    force = bool((payload or {}).get("force", False))
     current_worker = str(task.get("assigned_worker_id") or "")
     current_status = str(task.get("status") or "").upper()
-    if current_worker == "worker_mac_alone_host" and current_status in (
-        "ACCEPTED", "RUNNING", "WAITING_FOR_APPROVAL", "COMPLETED"
+    if (
+        not force
+        and current_worker == "worker_mac_alone_host"
+        and current_status in ("ACCEPTED", "RUNNING", "WAITING_FOR_APPROVAL", "COMPLETED")
     ):
         return {
             "success": True,

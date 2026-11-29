@@ -996,6 +996,14 @@ class AntigravityCloudDaemon:
                     if self._is_quota_error(full_response) or self._is_quota_error(msg):
                         quota_redirected = True
                         logger.warning(f"[{task_id}] AGY quota reached — auto-routing to Vercel Cloud execution.")
+                        try:
+                            await self.client.patch(
+                                f"{self.supabase_url}/rest/v1/automation_tasks?task_id=eq.{task_id}",
+                                headers=self.headers,
+                                json={"assigned_worker_id": "worker_vercel_cloud", "updated_at_ms": int(time.time() * 1000)},
+                            )
+                        except Exception:
+                            pass
                         await self.record_event(
                             task_id=task_id,
                             seq=seq,
@@ -1006,7 +1014,7 @@ class AntigravityCloudDaemon:
                         try:
                             await self._post_vercel_worker(
                                 f"/v1/cloud/tasks/{task_id}/execute-cloud",
-                                {"task_id": task_id, "goal": goal, "user_id": task_user_id or ""},
+                                {"task_id": task_id, "goal": goal, "user_id": task_user_id or "", "force": True},
                             )
                         except Exception as redir_err:
                             logger.error(f"Cloud redirect failed: {redir_err}")
