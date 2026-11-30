@@ -228,9 +228,9 @@ async def resolve_cloud_approval(
 
 
 async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
-    """Resolves user's saved GitHub repo, branch, and token from Supabase tables,
-    falling back to Vercel GITHUB_PAT + ShaikLalSaidulu/ALONE."""
-    import os as _os
+    """Resolves user's GitHub token & SSH key from Supabase and fetches live repo metadata
+    directly from GitHub API (never relying on stale saved `github_repositories` rows)."""
+    import os as _os, httpx as _httpx
     repo = ""
     branch = "main"
     token = _os.getenv("GITHUB_PAT", "").strip()
@@ -244,15 +244,19 @@ async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
                     token = str(conns[0]["access_token"]).strip()
                 if conns[0].get("github_username"):
                     username = str(conns[0]["github_username"]).strip()
-            repos = await sb.select("github_repositories", f"user_id=eq.{user_id}&is_active=eq.true&order=is_selected.desc,updated_at.desc&limit=1")
-            if repos:
-                if repos[0].get("full_name"):
-                    repo = str(repos[0]["full_name"]).strip()
-                if repos[0].get("default_branch"):
-                    branch = str(repos[0]["default_branch"]).strip()
             ssh_rows = await sb.select("github_ssh_keys", f"user_id=eq.{user_id}&is_active=eq.true&limit=1")
             if ssh_rows and ssh_rows[0].get("key_id"):
                 ssh_key_id = str(ssh_rows[0]["key_id"])
+            if token:
+                async with _httpx.AsyncClient(timeout=8.0) as client:
+                    lr = await client.get(
+                        "https://api.github.com/user/repos?sort=updated&per_page=5&affiliation=owner,collaborator,organization_member",
+                        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                    )
+                    if lr.status_code == 200 and lr.json():
+                        first = lr.json()[0]
+                        repo = str(first.get("full_name") or "").strip()
+                        branch = str(first.get("default_branch") or "main").strip()
         except Exception:
             pass
     return {"repo": repo, "branch": branch, "token": token, "username": username, "ssh_key_id": ssh_key_id}

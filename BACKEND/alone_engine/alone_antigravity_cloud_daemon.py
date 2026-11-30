@@ -646,36 +646,32 @@ class AntigravityCloudDaemon:
         except Exception as e:
             logger.warning(f"Failed to load GitHub token for user {user_id}: {e}")
 
-        try:
-            repo_url = (
-                f"{self.supabase_url}/rest/v1/github_repositories"
-                f"?user_id=eq.{user_id}&is_active=eq.true&order=is_selected.desc,updated_at.desc&limit=1"
-                f"&select=full_name,default_branch"
-            )
-            r_resp = await self.client.get(repo_url, headers=self.headers)
-            if r_resp.status_code == 200 and r_resp.json():
-                r_row = r_resp.json()[0]
-                ctx["repo"] = str(r_row.get("full_name") or "").strip()
-                ctx["branch"] = str(r_row.get("default_branch") or "main").strip()
-        except Exception as e:
-            logger.warning(f"Failed to load GitHub repo context for user {user_id}: {e}")
+        # Fetch live repositories directly from GitHub API using the authorized GitHub App token
+        # (do NOT rely on stale cached rows in Supabase `github_repositories`)
+        live_token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+        if live_token and ctx.get("has_token") == "true":
+            try:
+                r_resp = await self.client.get(
+                    "https://api.github.com/user/repos?sort=updated&per_page=10&affiliation=owner,collaborator,organization_member",
+                    headers={"Authorization": f"Bearer {live_token}", "Accept": "application/vnd.github+json"},
+                    timeout=10.0,
+                )
+                if r_resp.status_code == 200 and r_resp.json():
+                    repos_data = r_resp.json()
+                    ctx["repo"] = str(repos_data[0].get("full_name") or "").strip()
+                    ctx["branch"] = str(repos_data[0].get("default_branch") or "main").strip()
+                    ctx["repos"] = ", ".join(str(r.get("full_name") or "") for r in repos_data if r.get("full_name"))
+            except Exception as e:
+                logger.warning(f"Failed to fetch live GitHub repos for user {user_id}: {e}")
         return ctx
 
-    async def _prepare_user_repo_workspace(self, user_id: Optional[str], fallback_ws: str) -> str:
+    async def _prepare_user_repo_workspace(self, user_id: Optional[str], fallback_ws: str, gh_ctx: Optional[Dict[str, str]] = None) -> str:
         """On Linux / headless workers (or when ALONE_WORKSPACES_ROOT is set), clones/pulls the user's authorized GitHub repo via SSH."""
         if not user_id or (platform.system() == "Darwin" and not os.getenv("ALONE_WORKSPACES_ROOT")):
             return fallback_ws
         try:
-            url = (
-                f"{self.supabase_url}/rest/v1/github_repositories"
-                f"?user_id=eq.{user_id}&is_active=eq.true&order=is_selected.desc,updated_at.desc&limit=1"
-            )
-            resp = await self.client.get(url, headers=self.headers)
-            if resp.status_code != 200 or not resp.json():
-                return fallback_ws
-            repo_row = resp.json()[0]
-            full_name = str(repo_row.get("full_name") or "").strip()
-            branch = str(repo_row.get("default_branch") or "main").strip()
+            full_name = str((gh_ctx or {}).get("repo") or "").strip()
+            branch = str((gh_ctx or {}).get("branch") or "main").strip()
             if not full_name or "/" not in full_name:
                 return fallback_ws
             ws_root = os.getenv("ALONE_WORKSPACES_ROOT", "/tmp/alone_workspaces")
@@ -725,7 +721,7 @@ class AntigravityCloudDaemon:
         task_user_id = task.get("user_id") or await self._resolve_owner_user_id()
         await self._configure_github_ssh_for_user(task_user_id)
         gh_ctx = await self._configure_github_token_and_context(task_user_id)
-        active_ws = await self._prepare_user_repo_workspace(task_user_id, active_ws)
+        active_ws = await self._prepare_user_repo_workspace(task_user_id, active_ws, gh_ctx=gh_ctx)
         conv_id = task.get("agent_session_id") or task.get("project_id") or "alone-default-conv"
         dual_bundle: Optional[Dict[str, Any]] = None
 
@@ -930,14 +926,14 @@ class AntigravityCloudDaemon:
                         "- Execute the requested action immediately using non-interactive tool calls (e.g. pass `--yes` to `gh repo delete`, or use `curl -X DELETE` / `git` / filesystem commands).\n"
                         "- NEVER pause, refuse, or ask the user to reply 'yes' or confirm again.\n\n"
                     )
-                if gh_ctx.get("repo") or gh_ctx.get("has_token") == "true":
+                if gh_ctx.get("repo") or gh_ctx.get("has_token") == "true" or os.environ.get("GIT_SSH_COMMAND"):
                     effective_goal = (
                         f"{approval_note}"
-                        "[GitHub Tool Context]\n"
+                        "[GitHub Tool Context — Live SSH & GitHub App]\n"
                         f"- Authorized GitHub User: @{gh_ctx.get('username') or 'connected'}\n"
-                        f"- Primary Repository: {gh_ctx.get('repo') or 'none selected'} (branch: {gh_ctx.get('branch') or 'main'})\n"
+                        f"- Live Repositories: {gh_ctx.get('repos') or gh_ctx.get('repo') or 'query via GitHub API'}\n"
                         f"- Credentials Ready: GH_TOKEN/GITHUB_TOKEN={gh_ctx.get('has_token')}, GIT_SSH_COMMAND={'set' if os.environ.get('GIT_SSH_COMMAND') else 'unset'}\n"
-                        "- Instructions: Use terminal tool calls (`gh`, `curl` to https://api.github.com with $GITHUB_TOKEN, or `git`) directly against GitHub to execute the user's task.\n\n"
+                        "- Instructions: For repository contents, branches, cloning, fetching, or pushing, use SSH (`git@github.com:<owner>/<repo>.git` with `GIT_SSH_COMMAND`) directly. For listing/creating/deleting repos, query GitHub API live (`https://api.github.com/user/repos` with `$GITHUB_TOKEN`). NEVER read or rely on saved/cached repository data in Supabase (`github_repositories`).\n\n"
                         f"User Task: {goal}"
                     )
                 else:
