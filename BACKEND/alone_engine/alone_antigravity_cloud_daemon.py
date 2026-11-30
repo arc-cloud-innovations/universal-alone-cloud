@@ -699,15 +699,20 @@ class AntigravityCloudDaemon:
                 logger.debug(f"SSH ls-remote note for {repo}: {e}")
         return repo, branch
 
-    async def _prepare_user_repo_workspace(self, user_id: Optional[str], fallback_ws: str, gh_ctx: Optional[Dict[str, str]] = None) -> str:
-        """On Linux / headless workers (or when ALONE_WORKSPACES_ROOT is set), clones/pulls the user's authorized GitHub repo via SSH."""
-        if not user_id or (platform.system() == "Darwin" and not os.getenv("ALONE_WORKSPACES_ROOT")):
+    async def _prepare_user_repo_workspace(self, user_id: Optional[str], fallback_ws: str, gh_ctx: Optional[Dict[str, str]] = None, goal: str = "") -> str:
+        """Clones/pulls the user's authorized GitHub repo via SSH when the task targets a GitHub repository."""
+        if not user_id:
+            return fallback_ws
+        g_low = goal.lower()
+        is_gh_task = any(k in g_low for k in ("repo", "repository", "github", "branch", "push", "commit", "pull"))
+        if platform.system() == "Darwin" and not os.getenv("ALONE_WORKSPACES_ROOT") and not is_gh_task:
             return fallback_ws
         try:
-            full_name = str((gh_ctx or {}).get("repo") or "").strip()
-            branch = str((gh_ctx or {}).get("branch") or "main").strip()
+            full_name, branch = self._resolve_repo_via_ssh(goal, gh_ctx or {})
             if not full_name or "/" not in full_name:
                 return fallback_ws
+            os.environ["ALONE_ACTIVE_GITHUB_REPO"] = full_name
+            os.environ["ALONE_ACTIVE_GITHUB_BRANCH"] = branch
             ws_root = os.getenv("ALONE_WORKSPACES_ROOT", "/tmp/alone_workspaces")
             target_dir = os.path.join(ws_root, user_id[:8], full_name.split("/")[-1])
             os.makedirs(os.path.dirname(target_dir), exist_ok=True)
@@ -755,7 +760,7 @@ class AntigravityCloudDaemon:
         task_user_id = task.get("user_id") or await self._resolve_owner_user_id()
         await self._configure_github_ssh_for_user(task_user_id)
         gh_ctx = await self._configure_github_token_and_context(task_user_id)
-        active_ws = await self._prepare_user_repo_workspace(task_user_id, active_ws, gh_ctx=gh_ctx)
+        active_ws = await self._prepare_user_repo_workspace(task_user_id, active_ws, gh_ctx=gh_ctx, goal=goal)
         conv_id = task.get("agent_session_id") or task.get("project_id") or "alone-default-conv"
         dual_bundle: Optional[Dict[str, Any]] = None
 
@@ -966,6 +971,7 @@ class AntigravityCloudDaemon:
                         "[GitHub Tool Context — Live SSH & GitHub App]\n"
                         f"- Authorized GitHub User: @{gh_ctx.get('username') or 'connected'}\n"
                         f"- Live Repositories: {gh_ctx.get('repos') or gh_ctx.get('repo') or 'query via GitHub API'}\n"
+                        f"- Pre-Synced SSH Workspace: {active_ws} (branch: {os.environ.get('ALONE_ACTIVE_GITHUB_BRANCH', 'main')})\n"
                         f"- Credentials Ready: GH_TOKEN/GITHUB_TOKEN={gh_ctx.get('has_token')}, GIT_SSH_COMMAND={'set' if os.environ.get('GIT_SSH_COMMAND') else 'unset'}\n"
                         "- Instructions: For repository contents, branches, cloning, fetching, or pushing, use SSH (`git@github.com:<owner>/<repo>.git` with `GIT_SSH_COMMAND`) directly. For listing/creating/deleting repos, query GitHub API live (`https://api.github.com/user/repos` with `$GITHUB_TOKEN`). NEVER read or rely on saved/cached repository data in Supabase (`github_repositories`). ALWAYS output a clear final response stating the exact result (created/deleted path and commit SHA, or if the target was not found).\n\n"
                         f"User Task: {goal}"
