@@ -205,7 +205,7 @@ class AntigravityCloudClient private constructor(private val appContext: Context
                     requestMethod = "GET"
                     connectTimeout = 6000
                     readTimeout = 6000
-                    setRequestProperty("apikey", SUPABASE_ANON_KEY)
+                    setRequestProperty("apikey", anonKey())
                     setRequestProperty("Authorization", "Bearer $token")
                 }
                 if (sbConn.responseCode in 200..299) {
