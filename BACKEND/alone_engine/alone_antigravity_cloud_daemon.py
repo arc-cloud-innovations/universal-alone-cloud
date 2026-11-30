@@ -647,6 +647,32 @@ class AntigravityCloudDaemon:
         except Exception as e:
             logger.warning(f"Failed to load GitHub token for user {user_id}: {e}")
 
+        # Fallback: mint a fresh GitHub App Installation Token using GITHUB_APP_ID + GITHUB_APP_PRIVATE_KEY
+        if ctx.get("has_token") != "true":
+            try:
+                from dotenv import load_dotenv as _load_dotenv
+                import jwt as _jwt
+                _load_dotenv(os.path.join(os.path.dirname(__file__), ".env.prod"))
+                app_id = os.getenv("GITHUB_APP_ID", "").strip()
+                inst_id = os.getenv("GITHUB_APP_INSTALLATION_ID", "").strip()
+                pem = os.getenv("GITHUB_APP_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+                if app_id and inst_id and pem:
+                    now_ts = int(time.time())
+                    app_jwt = _jwt.encode({"iat": now_ts - 60, "exp": now_ts + 540, "iss": app_id}, pem, algorithm="RS256")
+                    t_resp = await self.client.post(
+                        f"https://api.github.com/app/installations/{inst_id}/access_tokens",
+                        headers={"Authorization": f"Bearer {app_jwt}", "Accept": "application/vnd.github+json"},
+                        timeout=10.0,
+                    )
+                    if t_resp.status_code in (200, 201) and t_resp.json().get("token"):
+                        inst_tok = t_resp.json()["token"]
+                        os.environ["GH_TOKEN"] = inst_tok
+                        os.environ["GITHUB_TOKEN"] = inst_tok
+                        ctx["has_token"] = "true"
+                        logger.info(f"Minted fresh GitHub App installation token for App ID {app_id}")
+            except Exception as app_err:
+                logger.warning(f"GitHub App installation token minting skipped: {app_err}")
+
         # Fetch live repositories directly from GitHub API using the authorized GitHub App token
         # (do NOT rely on stale cached rows in Supabase `github_repositories`)
         live_token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
@@ -717,12 +743,15 @@ class AntigravityCloudDaemon:
             target_dir = os.path.join(ws_root, user_id[:8], full_name.split("/")[-1])
             os.makedirs(os.path.dirname(target_dir), exist_ok=True)
             ssh_url = f"git@github.com:{full_name}.git"
+            live_tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+            remote_url = f"https://x-access-token:{live_tok}@github.com/{full_name}.git" if live_tok else ssh_url
             if os.path.isdir(os.path.join(target_dir, ".git")):
+                subprocess.run(["git", "-C", target_dir, "remote", "set-url", "origin", remote_url], check=False, timeout=10)
                 subprocess.run(["git", "-C", target_dir, "fetch", "origin"], check=False, timeout=30)
                 subprocess.run(["git", "-C", target_dir, "checkout", branch], check=False, timeout=15)
                 subprocess.run(["git", "-C", target_dir, "pull", "--ff-only", "origin", branch], check=False, timeout=30)
             else:
-                subprocess.run(["git", "clone", "--branch", branch, ssh_url, target_dir], check=True, timeout=60)
+                subprocess.run(["git", "clone", "--branch", branch, remote_url, target_dir], check=True, timeout=60)
             logger.info(f"Prepared SSH workspace for {full_name}@{branch} at {target_dir}")
             return target_dir
         except Exception as e:
