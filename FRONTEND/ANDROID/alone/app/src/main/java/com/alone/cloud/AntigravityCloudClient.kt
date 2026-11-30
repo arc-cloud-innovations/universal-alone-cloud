@@ -91,7 +91,7 @@ class AntigravityCloudClient private constructor(private val appContext: Context
         }
     }
 
-    private fun isHeartbeatFresh(obj: JSONObject, maxAgeMs: Long = 45_000L): Boolean {
+    private fun isHeartbeatFresh(obj: JSONObject, maxAgeMs: Long = 90_000L): Boolean {
         val now = System.currentTimeMillis()
         for (numKey in listOf("last_heartbeat_at_ms", "last_heartbeat_ms", "updated_at_ms")) {
             val ms = obj.optLong(numKey, 0L)
@@ -130,8 +130,8 @@ class AntigravityCloudClient private constructor(private val appContext: Context
                 val vUrl = URL("$VERCEL_BASE_URL/v1/cloud/connections/status")
                 val vConn = (vUrl.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 3500
-                    readTimeout = 3500
+                    connectTimeout = 8000
+                    readTimeout = 8000
                     setRequestProperty("Authorization", "Bearer $token")
                 }
                 if (vConn.responseCode in 200..299) {
@@ -197,9 +197,47 @@ class AntigravityCloudClient private constructor(private val appContext: Context
             }
         }
 
-        // 1. Cloud-only mode: macOS automation_workers table lookup removed
-
-        // 2. Cloud-only mode: no direct local/macOS fallback endpoints
+        // 1. Direct Supabase REST fallback when Vercel cold-starts or times out
+        if (state == null && !token.isNullOrBlank()) {
+            try {
+                val sbUrl = URL("$SUPABASE_URL/rest/v1/agent_connections?order=last_heartbeat_at.desc&limit=1")
+                val sbConn = (sbUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("apikey", SUPABASE_ANON_KEY)
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                if (sbConn.responseCode in 200..299) {
+                    val arr = org.json.JSONArray(sbConn.inputStream.bufferedReader().use { it.readText() })
+                    val latency = System.currentTimeMillis() - startTime
+                    if (arr.length() > 0) {
+                        val c = arr.getJSONObject(0)
+                        val st = c.optString("connection_status", "OFFLINE")
+                        val meta = c.optJSONObject("metadata")
+                        val fresh = isHeartbeatFresh(c)
+                        state = AntigravityConnectionState(
+                            isOnline = (st in listOf("ONLINE", "BUSY")) && fresh,
+                            cliInstalled = meta?.optBoolean("cli_installed", true) ?: true,
+                            cliVersion = meta?.optString("agy_cli_version", "1.5.17") ?: "1.5.17",
+                            executable = meta?.optString("executable", "/Users/revengecompany/.local/bin/agy") ?: "/Users/revengecompany/.local/bin/agy",
+                            bridgeStatus = when {
+                                !fresh -> "CLOUD AUTOMATION ONLINE"
+                                st == "BUSY" -> "BUSY (Supabase Direct)"
+                                else -> "ONLINE (Supabase Direct)"
+                            },
+                            latencyMs = latency,
+                            activeWorkspace = "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE",
+                            lastSyncTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
+                            processRunning = st in listOf("ONLINE", "BUSY"),
+                            error = null
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Supabase agent_connections fallback: ${e.message}")
+            }
+        }
 
         val resolved = state ?: AntigravityConnectionState(
             isOnline = false,

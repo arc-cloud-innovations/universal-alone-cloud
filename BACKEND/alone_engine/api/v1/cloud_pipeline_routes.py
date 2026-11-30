@@ -228,9 +228,9 @@ async def resolve_cloud_approval(
 
 
 async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
-    """Resolves user's GitHub token & SSH key from Supabase and fetches live repo metadata
-    directly from GitHub API (never relying on stale saved `github_repositories` rows)."""
-    import os as _os, httpx as _httpx
+    """Resolves user's GitHub token & SSH key from Supabase, mints a fresh GitHub App
+    installation token if the OAuth token is expired/missing, and fetches live repo metadata."""
+    import os as _os, time as _time, httpx as _httpx, jwt as _jwt
     repo = ""
     branch = "main"
     token = _os.getenv("GITHUB_PAT", "").strip()
@@ -247,18 +247,61 @@ async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
             ssh_rows = await sb.select("github_ssh_keys", f"user_id=eq.{user_id}&is_active=eq.true&limit=1")
             if ssh_rows and ssh_rows[0].get("key_id"):
                 ssh_key_id = str(ssh_rows[0]["key_id"])
-            if token:
-                async with _httpx.AsyncClient(timeout=8.0) as client:
-                    lr = await client.get(
-                        "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member",
-                        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-                    )
-                    if lr.status_code == 200 and lr.json():
-                        first = lr.json()[0]
-                        repo = str(first.get("full_name") or "").strip()
-                        branch = str(first.get("default_branch") or "main").strip()
         except Exception:
             pass
+
+    async with _httpx.AsyncClient(timeout=8.0) as client:
+        # Validate token if present; if missing or expired (401), mint GitHub App installation token
+        token_ok = False
+        if token:
+            try:
+                chk = await client.get(
+                    "https://api.github.com/user",
+                    headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                )
+                token_ok = chk.status_code == 200
+            except Exception:
+                token_ok = False
+
+        if not token_ok:
+            app_id = _os.getenv("GITHUB_APP_ID", "").strip()
+            inst_id = _os.getenv("GITHUB_APP_INSTALLATION_ID", "").strip()
+            pem = _os.getenv("GITHUB_APP_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+            if app_id and inst_id and pem:
+                try:
+                    now_ts = int(_time.time())
+                    app_jwt = _jwt.encode({"iat": now_ts - 60, "exp": now_ts + 540, "iss": app_id}, pem, algorithm="RS256")
+                    t_r = await client.post(
+                        f"https://api.github.com/app/installations/{inst_id}/access_tokens",
+                        headers={"Authorization": f"Bearer {app_jwt}", "Accept": "application/vnd.github+json"},
+                    )
+                    if t_r.status_code in (200, 201) and t_r.json().get("token"):
+                        token = t_r.json()["token"]
+                        token_ok = True
+                except Exception:
+                    pass
+
+        if token:
+            try:
+                gh_h = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+                lr = await client.get(
+                    "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member",
+                    headers=gh_h,
+                )
+                repos_list = lr.json() if (lr.status_code == 200 and isinstance(lr.json(), list)) else []
+                if not repos_list:
+                    ir = await client.get(
+                        "https://api.github.com/installation/repositories?per_page=100",
+                        headers=gh_h,
+                    )
+                    if ir.status_code == 200:
+                        repos_list = ir.json().get("repositories") or []
+                if repos_list:
+                    first = repos_list[0]
+                    repo = str(first.get("full_name") or "").strip()
+                    branch = str(first.get("default_branch") or "main").strip()
+            except Exception:
+                pass
     return {"repo": repo, "branch": branch, "token": token, "username": username, "ssh_key_id": ssh_key_id}
 
 
