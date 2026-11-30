@@ -678,13 +678,24 @@ class AntigravityCloudDaemon:
         live_token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
         if live_token and ctx.get("has_token") == "true":
             try:
+                gh_headers = {"Authorization": f"Bearer {live_token}", "Accept": "application/vnd.github+json"}
                 r_resp = await self.client.get(
                     "https://api.github.com/user/repos?sort=updated&per_page=10&affiliation=owner,collaborator,organization_member",
-                    headers={"Authorization": f"Bearer {live_token}", "Accept": "application/vnd.github+json"},
+                    headers=gh_headers,
                     timeout=10.0,
                 )
-                if r_resp.status_code == 200 and r_resp.json():
+                repos_data: List[Dict[str, Any]] = []
+                if r_resp.status_code == 200 and isinstance(r_resp.json(), list):
                     repos_data = r_resp.json()
+                else:
+                    inst_resp = await self.client.get(
+                        "https://api.github.com/installation/repositories?per_page=20",
+                        headers=gh_headers,
+                        timeout=10.0,
+                    )
+                    if inst_resp.status_code == 200:
+                        repos_data = inst_resp.json().get("repositories") or []
+                if repos_data:
                     ctx["repo"] = str(repos_data[0].get("full_name") or "").strip()
                     ctx["branch"] = str(repos_data[0].get("default_branch") or "main").strip()
                     ctx["repos"] = ", ".join(str(r.get("full_name") or "") for r in repos_data if r.get("full_name"))
