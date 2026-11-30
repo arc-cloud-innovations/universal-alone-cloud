@@ -287,13 +287,37 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
     headers = {"Authorization": f"Bearer {pat}", "Accept": "application/vnd.github+json"}
     g_lower = goal.lower()
 
+    owner = repo.split("/")[0] if "/" in repo else "arc-cloud-innovations"
+    goal_repo_m = (
+        _re.search(r"(?:in|into|to|from|of|inside(?:\s+of)?)\s+(?:the\s+)?([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)\b", goal, _re.IGNORECASE)
+        or _re.search(r"(?:in|into|to|from|of|inside(?:\s+of)?)\s+(?:the\s+)?([A-Za-z0-9_.\-]+)\s+(?:github\s+)?(?:repo|repository)\b", goal, _re.IGNORECASE)
+    )
+    if goal_repo_m:
+        cand = goal_repo_m.group(1).strip().strip("/")
+        if cand.lower() not in ("the", "active", "authorized", "github", "my", "this", "a", "new", "side"):
+            repo = cand if "/" in cand else f"{owner}/{cand}"
+
     create_repo_m = _re.search(
         r"(?:create|make|new)\s+(?:a\s+)?(?:new\s+)?(?:github\s+)?(?:repo|repository)\s+(?:named|called|use\s+this\s+name|name)?\s*[:\-]?\s*([A-Za-z0-9_.\-]+)",
         goal,
         _re.IGNORECASE,
     )
-    create_m = _re.search(r"(?:create|add|make)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
-    delete_m = _re.search(r"(?:delete|remove|rm)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory)", goal, _re.IGNORECASE)
+    create_m = (
+        _re.search(r"(?:create|add|make)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory|dir)\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
+        or _re.search(r"(?:create|add|make)\s+(?:a\s+)?(?:new\s+)?(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory|dir)\b", goal, _re.IGNORECASE)
+    )
+    create_file_m = (
+        _re.search(r"(?:create|add|make|touch)\s+(?:a\s+)?(?:new\s+)?(?:empty\s+)?file\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
+        or _re.search(r"(?:create|add|make|touch)\s+(?:a\s+)?(?:new\s+)?(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:empty\s+)?file\b", goal, _re.IGNORECASE)
+    )
+    delete_m = (
+        _re.search(r"(?:delete|delate|remove|rm)\s+(?:the\s+)?(?:folder|directory|dir)\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
+        or _re.search(r"(?:delete|delate|remove|rm)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory|dir)\b", goal, _re.IGNORECASE)
+    )
+    delete_file_m = (
+        _re.search(r"(?:delete|delate|remove|rm)\s+(?:the\s+)?file\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
+        or _re.search(r"(?:delete|delate|remove|rm)\s+(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+file\b", goal, _re.IGNORECASE)
+    )
     delete_repo_m = (
         _re.search(
             r"(?:delete|delate|remove)\s+(?:the\s+)?(?:github\s+)?(?:repo|repository)\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)",
@@ -435,6 +459,53 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
                         f"- **Commit**: `{commit_sha}`\n"
                         f"- **Link**: {html_url}"
                     )
+
+            if create_file_m and "delete" not in g_lower and "remove" not in g_lower:
+                file_path = create_file_m.group(1).strip().strip("/")
+                url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
+                existing = await client.get(url, headers=headers, params={"ref": branch})
+                body: Dict[str, Any] = {
+                    "message": f"chore: create {file_path} via ALONE Cloud Automation",
+                    "content": _b64.b64encode(b"").decode("ascii"),
+                    "branch": branch,
+                }
+                if existing.status_code == 200 and isinstance(existing.json(), dict):
+                    body["sha"] = existing.json().get("sha")
+                put_r = await client.put(url, headers=headers, json=body)
+                if put_r.status_code in (200, 201):
+                    commit_sha = (put_r.json().get("commit") or {}).get("sha", "")[:8]
+                    html_url = (put_r.json().get("content") or {}).get("html_url", f"https://github.com/{repo}/blob/{branch}/{file_path}")
+                    return (
+                        f"Created file `{file_path}` on GitHub (`{repo}` `{branch}`) via ALONE Cloud Automation.\n\n"
+                        f"- **Path**: `{file_path}`\n"
+                        f"- **Commit**: `{commit_sha}`\n"
+                        f"- **Link**: {html_url}"
+                    )
+
+            if delete_file_m:
+                file_path = delete_file_m.group(1).strip().strip("/")
+                url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
+                existing = await client.get(url, headers=headers, params={"ref": branch})
+                if existing.status_code == 200:
+                    data = existing.json()
+                    if isinstance(data, dict) and data.get("sha"):
+                        del_r = await client.request(
+                            "DELETE",
+                            url,
+                            headers=headers,
+                            json={
+                                "message": f"chore: delete {file_path} via ALONE Cloud Automation",
+                                "sha": data["sha"],
+                                "branch": branch,
+                            },
+                        )
+                        if del_r.status_code in (200, 204):
+                            commit_sha = (del_r.json().get("commit") or {}).get("sha", "")[:8]
+                            return (
+                                f"Deleted file `{file_path}` from GitHub (`{repo}` `{branch}`) via ALONE Cloud Automation.\n\n"
+                                f"- **Path**: `{file_path}`\n"
+                                f"- **Commit**: `{commit_sha}`"
+                            )
 
             if delete_m:
                 folder = delete_m.group(1).strip().strip("/")

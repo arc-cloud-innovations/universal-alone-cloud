@@ -376,28 +376,29 @@ class AntigravityCloudDaemon:
         return self.owner_user_id
 
     async def _post_vercel_worker(self, path: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Posts signed worker payload to Vercel /v1/cloud/worker/*."""
-        if not self.worker_hmac_secret:
-            return None
+        """Posts worker payload to Vercel (with optional HMAC signature when configured)."""
         try:
             body_bytes = json.dumps(payload).encode("utf-8")
-            ts = str(int(time.time()))
-            sig = sign_worker_payload(WORKER_ID, ts, body_bytes, self.worker_hmac_secret)
+            headers = {
+                "Content-Type": "application/json",
+                "X-Alone-Worker-Id": WORKER_ID,
+            }
+            if self.worker_hmac_secret:
+                ts = str(int(time.time()))
+                sig = sign_worker_payload(WORKER_ID, ts, body_bytes, self.worker_hmac_secret)
+                headers["X-Alone-Timestamp"] = ts
+                headers["X-Alone-Signature"] = sig
             resp = await self.client.post(
                 f"{self.vercel_url}{path}",
                 content=body_bytes,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-Alone-Worker-Id": WORKER_ID,
-                    "X-Alone-Timestamp": ts,
-                    "X-Alone-Signature": sig,
-                },
+                headers=headers,
+                timeout=30.0,
             )
             if resp.status_code in (200, 201):
                 return resp.json()
             logger.warning(f"Vercel {path} returned {resp.status_code}: {resp.text[:200]}")
         except Exception as e:
-            logger.debug(f"Vercel {path} fallback to Supabase: {e}")
+            logger.warning(f"Vercel {path} request error: {e}")
         return None
 
     async def check_cli_health(self) -> Dict[str, Any]:
@@ -988,10 +989,27 @@ class AntigravityCloudDaemon:
                         ev_type = "PROGRESS"
                         msg = str(data)
 
-                    # ── AGY quota hit: auto-redirect to Vercel Cloud execution ──
+                    # ── AGY quota hit: execute GitHub directly on macOS first, else route to Vercel Cloud ──
                     if self._is_quota_error(full_response) or self._is_quota_error(msg):
+                        logger.warning(f"[{task_id}] AGY quota reached — trying direct macOS GitHub execution first.")
+                        try:
+                            from api.v1.cloud_pipeline_routes import _github_execute_repo_action
+                            gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+                            gh_res = await _github_execute_repo_action(
+                                goal,
+                                repo=gh_ctx.get("repo") or "arc-cloud-innovations/universal-alone-cloud",
+                                branch=gh_ctx.get("branch") or "main",
+                                token=gh_tok,
+                            )
+                            if gh_res:
+                                full_response = gh_res
+                                quota_redirected = False
+                                logger.info(f"[{task_id}] Direct macOS GitHub execution succeeded.")
+                                return
+                        except Exception as gh_err:
+                            logger.warning(f"[{task_id}] Direct macOS GitHub fallback failed: {gh_err}")
+
                         quota_redirected = True
-                        logger.warning(f"[{task_id}] AGY quota reached — auto-routing to Vercel Cloud execution.")
                         try:
                             await self.client.patch(
                                 f"{self.supabase_url}/rest/v1/automation_tasks?task_id=eq.{task_id}",
