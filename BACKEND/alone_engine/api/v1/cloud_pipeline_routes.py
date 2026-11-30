@@ -250,7 +250,7 @@ async def _resolve_user_github_target(sb: Any, user_id: str) -> Dict[str, str]:
             if token:
                 async with _httpx.AsyncClient(timeout=8.0) as client:
                     lr = await client.get(
-                        "https://api.github.com/user/repos?sort=updated&per_page=5&affiliation=owner,collaborator,organization_member",
+                        "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member",
                         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
                     )
                     if lr.status_code == 200 and lr.json():
@@ -486,26 +486,41 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
                 file_path = delete_file_m.group(1).strip().strip("/")
                 url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
                 existing = await client.get(url, headers=headers, params={"ref": branch})
-                if existing.status_code == 200:
-                    data = existing.json()
-                    if isinstance(data, dict) and data.get("sha"):
-                        del_r = await client.request(
-                            "DELETE",
-                            url,
-                            headers=headers,
-                            json={
-                                "message": f"chore: delete {file_path} via ALONE Cloud Automation",
-                                "sha": data["sha"],
-                                "branch": branch,
-                            },
+                target_sha = ""
+                if existing.status_code == 200 and isinstance(existing.json(), dict):
+                    target_sha = existing.json().get("sha") or ""
+                else:
+                    # Recursive tree lookup when file is in a subfolder
+                    tree_r = await client.get(
+                        f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1",
+                        headers=headers,
+                    )
+                    if tree_r.status_code == 200:
+                        for item in tree_r.json().get("tree", []):
+                            p = item.get("path", "")
+                            if item.get("type") == "blob" and (p == file_path or p.split("/")[-1].lower() == file_path.lower()):
+                                file_path = p
+                                target_sha = item.get("sha") or ""
+                                url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
+                                break
+                if target_sha:
+                    del_r = await client.request(
+                        "DELETE",
+                        url,
+                        headers=headers,
+                        json={
+                            "message": f"chore: delete {file_path} via ALONE Cloud Automation",
+                            "sha": target_sha,
+                            "branch": branch,
+                        },
+                    )
+                    if del_r.status_code in (200, 204):
+                        commit_sha = (del_r.json().get("commit") or {}).get("sha", "")[:8]
+                        return (
+                            f"Deleted file `{file_path}` from GitHub (`{repo}` `{branch}`) via ALONE Cloud Automation.\n\n"
+                            f"- **Path**: `{file_path}`\n"
+                            f"- **Commit**: `{commit_sha}`"
                         )
-                        if del_r.status_code in (200, 204):
-                            commit_sha = (del_r.json().get("commit") or {}).get("sha", "")[:8]
-                            return (
-                                f"Deleted file `{file_path}` from GitHub (`{repo}` `{branch}`) via ALONE Cloud Automation.\n\n"
-                                f"- **Path**: `{file_path}`\n"
-                                f"- **Commit**: `{commit_sha}`"
-                            )
 
             if delete_m:
                 folder = delete_m.group(1).strip().strip("/")

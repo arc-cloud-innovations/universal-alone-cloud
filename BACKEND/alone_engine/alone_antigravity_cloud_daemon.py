@@ -666,6 +666,39 @@ class AntigravityCloudDaemon:
                 logger.warning(f"Failed to fetch live GitHub repos for user {user_id}: {e}")
         return ctx
 
+    def _resolve_repo_via_ssh(self, goal: str, gh_ctx: Dict[str, str]) -> tuple[str, str]:
+        """Resolves target owner/repo and live default branch directly via SSH (`git ls-remote`)."""
+        import re as _re
+        repo = str(gh_ctx.get("repo") or "").strip()
+        branch = str(gh_ctx.get("branch") or "main").strip()
+        owner = (repo.split("/")[0] if "/" in repo else gh_ctx.get("username") or "arc-cloud-innovations").strip()
+
+        goal_repo_m = (
+            _re.search(r"(?:in|into|to|from|of|inside(?:\s+of)?)\s+(?:the\s+)?([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)\b", goal, _re.IGNORECASE)
+            or _re.search(r"(?:in|into|to|from|of|inside(?:\s+of)?)\s+(?:the\s+)?([A-Za-z0-9_.\-]+)\s+(?:github\s+)?(?:repo|repository)\b", goal, _re.IGNORECASE)
+        )
+        if goal_repo_m:
+            cand = goal_repo_m.group(1).strip().strip("/")
+            if cand.lower() not in ("the", "active", "authorized", "github", "my", "this", "a", "new", "side"):
+                repo = cand if "/" in cand else f"{owner}/{cand}"
+
+        if repo and os.environ.get("GIT_SSH_COMMAND"):
+            try:
+                proc = subprocess.run(
+                    ["git", "ls-remote", "--symref", f"git@github.com:{repo}.git", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if proc.returncode == 0:
+                    for line in proc.stdout.splitlines():
+                        if line.startswith("ref: refs/heads/"):
+                            branch = line.split("ref: refs/heads/", 1)[1].split()[0].strip()
+                            break
+            except Exception as e:
+                logger.debug(f"SSH ls-remote note for {repo}: {e}")
+        return repo, branch
+
     async def _prepare_user_repo_workspace(self, user_id: Optional[str], fallback_ws: str, gh_ctx: Optional[Dict[str, str]] = None) -> str:
         """On Linux / headless workers (or when ALONE_WORKSPACES_ROOT is set), clones/pulls the user's authorized GitHub repo via SSH."""
         if not user_id or (platform.system() == "Darwin" and not os.getenv("ALONE_WORKSPACES_ROOT")):
@@ -995,10 +1028,11 @@ class AntigravityCloudDaemon:
                         try:
                             from api.v1.cloud_pipeline_routes import _github_execute_repo_action
                             gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+                            ssh_repo, ssh_branch = self._resolve_repo_via_ssh(goal, gh_ctx)
                             gh_res = await _github_execute_repo_action(
                                 goal,
-                                repo=gh_ctx.get("repo") or "arc-cloud-innovations/universal-alone-cloud",
-                                branch=gh_ctx.get("branch") or "main",
+                                repo=ssh_repo or "arc-cloud-innovations/universal-alone-cloud",
+                                branch=ssh_branch or "main",
                                 token=gh_tok,
                             )
                             if gh_res:
