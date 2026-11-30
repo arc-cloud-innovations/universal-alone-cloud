@@ -967,7 +967,7 @@ class AntigravityCloudDaemon:
                         f"- Authorized GitHub User: @{gh_ctx.get('username') or 'connected'}\n"
                         f"- Live Repositories: {gh_ctx.get('repos') or gh_ctx.get('repo') or 'query via GitHub API'}\n"
                         f"- Credentials Ready: GH_TOKEN/GITHUB_TOKEN={gh_ctx.get('has_token')}, GIT_SSH_COMMAND={'set' if os.environ.get('GIT_SSH_COMMAND') else 'unset'}\n"
-                        "- Instructions: For repository contents, branches, cloning, fetching, or pushing, use SSH (`git@github.com:<owner>/<repo>.git` with `GIT_SSH_COMMAND`) directly. For listing/creating/deleting repos, query GitHub API live (`https://api.github.com/user/repos` with `$GITHUB_TOKEN`). NEVER read or rely on saved/cached repository data in Supabase (`github_repositories`).\n\n"
+                        "- Instructions: For repository contents, branches, cloning, fetching, or pushing, use SSH (`git@github.com:<owner>/<repo>.git` with `GIT_SSH_COMMAND`) directly. For listing/creating/deleting repos, query GitHub API live (`https://api.github.com/user/repos` with `$GITHUB_TOKEN`). NEVER read or rely on saved/cached repository data in Supabase (`github_repositories`). ALWAYS output a clear final response stating the exact result (created/deleted path and commit SHA, or if the target was not found).\n\n"
                         f"User Task: {goal}"
                     )
                 else:
