@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "alone-bridge-mcp": {
+      "command": "python3",
+      "args": [
+        "mcp/server.py"
+      ],
+      "env": {
+        "ALONE_ENV": "production",
+        "ALONE_BACKEND_URL": "https://aloneengine.vercel.app"
+      }
+    }
+  }
+}

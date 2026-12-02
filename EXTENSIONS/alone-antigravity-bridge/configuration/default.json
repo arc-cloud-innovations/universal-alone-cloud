@@ -1,0 +1,32 @@
+{
+  "environments": {
+    "development": {
+      "backend_url": "http://localhost:8000",
+      "mcp_transport": "stdio",
+      "request_timeout_s": 15,
+      "heartbeat_interval_s": 15,
+      "replay_window_s": 300
+    },
+    "staging": {
+      "backend_url": "https://staging-aloneengine.vercel.app",
+      "mcp_transport": "streamable-http",
+      "request_timeout_s": 20,
+      "heartbeat_interval_s": 15,
+      "replay_window_s": 300
+    },
+    "production": {
+      "backend_url": "https://aloneengine.vercel.app",
+      "mcp_transport": "streamable-http",
+      "request_timeout_s": 25,
+      "heartbeat_interval_s": 15,
+      "replay_window_s": 300
+    }
+  },
+  "default_environment": "production",
+  "security": {
+    "require_hmac_signature": true,
+    "require_user_approval_for_high_critical": true,
+    "allow_bypass_permissions": false,
+    "redact_secrets_in_logs": true
+  }
+}

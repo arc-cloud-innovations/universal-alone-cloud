@@ -1,0 +1,29 @@
+{
+  "name": "alone-antigravity-bridge",
+  "displayName": "ALONE Antigravity Bridge",
+  "version": "1.0.0",
+  "description": "Secure, bidirectional bridge connecting ALONE Digital AI Assistant (Android/Vercel/Supabase) with Antigravity Agents via official MCP tools, ACP execution, and authorized GitHub project context.",
+  "logo": "assets/alone-logo.svg",
+  "author": {
+    "name": "Universal Cloud Innovations Private Limited",
+    "url": "https://aloneengine.vercel.app"
+  },
+  "keywords": [
+    "alone",
+    "antigravity",
+    "bridge",
+    "mcp",
+    "acp",
+    "github",
+    "supabase",
+    "vercel"
+  ],
+  "suggestedPrompts": [
+    "Check ALONE Bridge connection status and diagnostics",
+    "Fetch my pending ALONE development task and inspect the authorized GitHub repository",
+    "Synchronize ALONE conversation context and submit execution results"
+  ],
+  "homepage": "https://aloneengine.vercel.app",
+  "repository": "https://github.com/arc-cloud-innovations/alone-antigravity-bridge",
+  "license": "Apache-2.0"
+}

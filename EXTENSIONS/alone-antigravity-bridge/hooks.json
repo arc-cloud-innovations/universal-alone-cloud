@@ -1,0 +1,28 @@
+{
+  "alone-bridge-lifecycle": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 hooks/lifecycle_hook.py --event SessionStart || exit 0"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 hooks/lifecycle_hook.py --event PreToolUse || exit 0",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 hooks/lifecycle_hook.py --event Stop || exit 0"
+      }
+    ]
+  }
+}
