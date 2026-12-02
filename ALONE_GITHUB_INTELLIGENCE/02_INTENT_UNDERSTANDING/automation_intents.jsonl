@@ -1,0 +1,1 @@
+{"user": "Check if our latest CI build passed", "intent": "INSPECT_ACTIONS_WORKFLOWS", "tool": "github_list_workflows"}

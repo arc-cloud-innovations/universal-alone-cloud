@@ -1,0 +1,24 @@
+{"test_id": "T1", "input": "Who is the PM of the United States?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "President", "forbidden_substring": "is a digital technology"}
+{"test_id": "T2", "input": "Who founded Reliance Industries?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Dhirubhai Ambani", "forbidden_substring": "Google"}
+{"test_id": "T3", "input": "Who founded Spotify?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Daniel Ek", "forbidden_substring": "None is the"}
+{"test_id": "T4", "input": "Who is the CEO of Google?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Sundar Pichai"}
+{"test_id": "T5", "input": "Who founded Microsoft?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Bill Gates", "forbidden_substring": "Google"}
+{"test_id": "T6", "input": "What is the capital of Japan?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Tokyo"}
+{"test_id": "T7", "session_id": "continuity_session", "input": "Who founded Spotify?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Daniel Ek"}
+{"test_id": "T8", "session_id": "continuity_session", "input": "What about its current CEO?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Daniel Ek", "forbidden_substring": "Sundar Pichai"}
+{"test_id": "T9", "session_id": "continuity_session", "input": "Who founded Reliance Industries?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Dhirubhai Ambani", "forbidden_substring": "Spotify"}
+{"test_id": "T10", "session_id": "continuity_session", "input": "What about its headquarters?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Reliance", "forbidden_substring": "Spotify"}
+{"test_id": "T11", "session_id": "continuity_session", "input": "Now tell me about Google.", "expected_intent": "EXPLANATION", "expected_depth": "NORMAL", "expected_substring": "Google", "forbidden_substring": "Reliance Industries was founded"}
+{"test_id": "T12", "session_id": "continuity_session", "input": "Who founded it?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Larry Page", "forbidden_substring": "Dhirubhai Ambani"}
+{"test_id": "T13", "session_id": "isolation_session", "input": "Tell me about Google.", "expected_intent": "EXPLANATION", "expected_depth": "NORMAL", "expected_substring": "Google"}
+{"test_id": "T14", "session_id": "isolation_session", "input": "Tell me about Spotify.", "expected_intent": "EXPLANATION", "expected_depth": "NORMAL", "expected_substring": "Spotify", "forbidden_substring": "Alphabet"}
+{"test_id": "T15", "session_id": "isolation_session", "input": "Tell me about Reliance Industries.", "expected_intent": "EXPLANATION", "expected_depth": "NORMAL", "expected_substring": "Reliance", "forbidden_substring": "Daniel Ek"}
+{"test_id": "T16", "session_id": "isolation_session", "input": "Who founded it?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Dhirubhai Ambani", "forbidden_substring": "Larry Page"}
+{"test_id": "T17", "input": "Google founder, name only", "expected_intent": "EXACT_FACT", "expected_depth": "EXACT", "expected_exact": "Larry Page and Sergey Brin"}
+{"test_id": "T18", "input": "Explain Google's CEO", "expected_intent": "EXPLANATION", "expected_depth": "NORMAL", "expected_substring": "Sundar Pichai"}
+{"test_id": "T19", "input": "Compare Google and Microsoft", "expected_intent": "COMPARISON", "expected_depth": "NORMAL", "expected_substring": "Strategic Comparison"}
+{"test_id": "T20", "input": "Translate this into Telugu", "expected_intent": "TRANSLATION", "expected_depth": "NORMAL", "expected_substring": "తెలుగు"}
+{"test_id": "T21", "input": "What is YouTube?", "expected_intent": "EXPLANATION", "expected_depth": "SHORT", "expected_no_action": true, "expected_substring": "video"}
+{"test_id": "T22", "input": "Open YouTube", "expected_intent": "APP_COMMAND", "expected_depth": "EXECUTION", "expected_action": "OPEN_APPLICATION", "expected_target": "youtube"}
+{"test_id": "T23", "input": "Search for current AI news", "expected_intent": "DEEP_RESEARCH", "expected_depth": "DEEP_RESEARCH", "requires_research": true}
+{"test_id": "T24", "input": "Continue my previous authorized GitHub task", "expected_intent": "CONTEXT_RESUME", "expected_depth": "SHORT", "expected_substring": "arc-cloud-cli"}

@@ -1,0 +1,2 @@
+{"user": "Create a pull request for feature-auth branch", "intent": "CREATE_PULL_REQUEST", "tool": "github_create_pr"}
+{"user": "Merge pull request #12", "intent": "MERGE_PULL_REQUEST", "tool": "github_merge_pr", "approval_required": true}

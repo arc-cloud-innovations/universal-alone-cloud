@@ -1,0 +1,2 @@
+{"permission": "contents:read", "domain": "FILES", "allowed_operations": ["get_file", "get_repository_tree", "compare_commits"]}
+{"permission": "pull_requests:write", "domain": "PULL_REQUESTS", "allowed_operations": ["create_pr", "review_pr"], "approval_gated_operations": ["merge_pr"]}

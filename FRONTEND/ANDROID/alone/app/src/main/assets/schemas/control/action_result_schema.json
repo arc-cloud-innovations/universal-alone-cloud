@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ActionResult",
+  "type": "object",
+  "required": ["success", "action", "target", "observed", "verified"],
+  "properties": {
+    "success": { "type": "boolean" },
+    "action": { "type": "string" },
+    "target": { "type": "string" },
+    "observed": { "type": "boolean" },
+    "verified": { "type": "boolean" },
+    "error": { "type": ["string", "null"] },
+    "failure_reason": { "type": ["string", "null"] }
+  }
+}

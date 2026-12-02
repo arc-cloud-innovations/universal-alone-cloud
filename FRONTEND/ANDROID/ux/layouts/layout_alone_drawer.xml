@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ALONE Drawer Navigation Panel (ChatGPT-style left sidebar)
+  Contains: Title + Search · Nav Items · Divider · Recent Chats · Bottom Dock
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/drawerContent"
+    android:layout_width="300dp"
+    android:layout_height="match_parent"
+    android:layout_gravity="start"
+    android:background="@drawable/alone_drawer_bg"
+    android:elevation="8dp"
+    android:orientation="vertical"
+    android:paddingTop="16dp">
+
+    <!-- Header: Title + Search -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:text="ALONE"
+            android:textColor="#0D0D0D"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/btnDrawerSearch"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Search"
+            android:padding="6dp"
+            android:src="@drawable/ic_gemini_history"
+            app:tint="#5F6368" />
+    </LinearLayout>
+
+    <!-- Nav Items -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
+
+        <!-- Images -->
+        <LinearLayout
+            android:id="@+id/drawerNavImages"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@drawable/alone_drawer_item_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_gemini_sparkle"
+                app:tint="#0D0D0D"
+                android:contentDescription="Images" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="14dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Images"
+                android:textColor="#0D0D0D"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Library -->
+        <LinearLayout
+            android:id="@+id/drawerNavLibrary"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@drawable/alone_drawer_item_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_gemini_history"
+                app:tint="#0D0D0D"
+                android:contentDescription="Library" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="14dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Library"
+                android:textColor="#0D0D0D"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Projects -->
+        <LinearLayout
+            android:id="@+id/drawerNavProjects"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@drawable/alone_drawer_item_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_alone_new_chat"
+                app:tint="#0D0D0D"
+                android:contentDescription="Projects" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="14dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Projects"
+                android:textColor="#0D0D0D"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Memories -->
+        <LinearLayout
+            android:id="@+id/drawerNavMemories"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@drawable/alone_drawer_item_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_gemini_music"
+                app:tint="#0D0D0D"
+                android:contentDescription="Memories" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="14dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Memories"
+                android:textColor="#0D0D0D"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Plugins -->
+        <LinearLayout
+            android:id="@+id/drawerNavPlugins"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@drawable/alone_drawer_item_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_gemini_more"
+                app:tint="#0D0D0D"
+                android:contentDescription="Plugins" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="14dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Plugins"
+                android:textColor="#0D0D0D"
+                android:textSize="15sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Divider -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
+        android:background="#E8E8E8" />
+
+    <!-- Recent Chats Section Header -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="20dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp"
+        android:fontFamily="sans-serif"
+        android:text="Recents"
+        android:textColor="#9E9E9E"
+        android:textSize="12sp"
+        android:letterSpacing="0.05" />
+
+    <!-- Recent Chats Scrollable List -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvDrawerHistory"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:overScrollMode="never"
+        android:scrollbars="none" />
+
+    <!-- Divider above dock -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#E8E8E8" />
+
+    <!-- Bottom Dock: Chat pill · Avatar · Waveform -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="72dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <!-- Chat Pill -->
+        <LinearLayout
+            android:id="@+id/btnDrawerNewChat"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="@drawable/alone_chat_pill_btn"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_alone_new_chat"
+                app:tint="#FFFFFF"
+                android:contentDescription="Chat" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Chat"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Profile Avatar -->
+        <FrameLayout
+            android:id="@+id/btnDrawerProfile"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/alone_avatar_bg"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:fontFamily="sans-serif-medium"
+                android:text="A"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+
+        <!-- Waveform / Voice Button -->
+        <FrameLayout
+            android:id="@+id/btnDrawerVoice"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/alone_blue_circle_btn"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_gemini_waveform_lines"
+                app:tint="#FFFFFF"
+                android:contentDescription="Voice" />
+        </FrameLayout>
+    </LinearLayout>
+
+</LinearLayout>

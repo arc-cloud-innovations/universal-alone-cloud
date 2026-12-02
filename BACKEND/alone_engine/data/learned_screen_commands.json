@@ -1,0 +1,143 @@
+{
+  "app store": {
+    "summary": "Mac App Store catalog and download interface.",
+    "features": [
+      "App Search",
+      "Top Charts Selection",
+      "Category Browsing",
+      "App Installation"
+    ],
+    "learned_commands": [
+      {
+        "phrase": "search in App Store for [query]",
+        "action_type": "FIND_AND_TYPE",
+        "target": "search",
+        "description": "Search apps"
+      },
+      {
+        "phrase": "click first option",
+        "action_type": "CLICK",
+        "target": "first option",
+        "description": "Open first app"
+      },
+      {
+        "phrase": "scroll down",
+        "action_type": "SCROLL",
+        "target": "down",
+        "description": "Browse more apps"
+      },
+      {
+        "phrase": "go back",
+        "action_type": "BACK",
+        "target": "back",
+        "description": "Go to previous screen"
+      }
+    ],
+    "user_guide": "I learned how to control App Store. You can say 'search for Xcode', 'click first option', or 'scroll down'.",
+    "app_name": "App Store",
+    "window_title": "App Store - Discover",
+    "learned_at": 1793609142.64747
+  },
+  "safari": {
+    "summary": "The opened screen is a Safari browser window displaying the ALONE website.",
+    "features": [
+      "Search bar",
+      "Navigation controls",
+      "Scrollable content",
+      "Clickable links"
+    ],
+    "learned_commands": [
+      {
+        "phrase": "search for [query]",
+        "action_type": "FIND_AND_TYPE",
+        "target": "search bar",
+        "description": "Search on the ALONE website"
+      },
+      {
+        "phrase": "click first link",
+        "action_type": "CLICK",
+        "target": "first link",
+        "description": "Select the top link on the page"
+      },
+      {
+        "phrase": "scroll down",
+        "action_type": "SCROLL",
+        "target": "down",
+        "description": "Scroll the page down"
+      },
+      {
+        "phrase": "go back",
+        "action_type": "CLICK",
+        "target": "back button",
+        "description": "Navigate back to the previous page"
+      },
+      {
+        "phrase": "refresh page",
+        "action_type": "CLICK",
+        "target": "refresh button",
+        "description": "Refresh the current page"
+      },
+      {
+        "phrase": "open new tab",
+        "action_type": "CLICK",
+        "target": "new tab button",
+        "description": "Open a new tab in Safari"
+      }
+    ],
+    "user_guide": "I've learned how to use the search bar, navigate, scroll, and manage tabs in this Safari window. You can say things like 'search for AI', 'click first link', or 'open new tab' right now.",
+    "app_name": "Safari",
+    "window_title": "ALONE",
+    "learned_at": 1789016143.031643
+  },
+  "electron": {
+    "summary": "This is a standard macOS window with basic interactive tools for searching, scrolling, and clicking.",
+    "features": [
+      "search bar",
+      "scroll bar",
+      "clickable items",
+      "navigation controls"
+    ],
+    "learned_commands": [
+      {
+        "phrase": "search for [query]",
+        "action_type": "FIND_AND_TYPE",
+        "target": "search",
+        "description": "Search on this screen"
+      },
+      {
+        "phrase": "click first item",
+        "action_type": "CLICK",
+        "target": "first item",
+        "description": "Select the top result"
+      },
+      {
+        "phrase": "scroll down",
+        "action_type": "SCROLL",
+        "target": "down",
+        "description": "Scroll the view"
+      },
+      {
+        "phrase": "scroll up",
+        "action_type": "SCROLL",
+        "target": "up",
+        "description": "Scroll the view upwards"
+      },
+      {
+        "phrase": "click [item name]",
+        "action_type": "CLICK",
+        "target": "[item name]",
+        "description": "Click on a specific item"
+      },
+      {
+        "phrase": "navigate back",
+        "action_type": "CLICK",
+        "target": "back button",
+        "description": "Go back to the previous view"
+      }
+    ],
+    "user_guide": "I've learned how to use the search bar, scroll, and click items in this window. Try saying 'search for documents' or 'click first item' to get started.",
+    "app_name": "Electron",
+    "window_title": "",
+    "learned_at": 1789028175.074049
+  }
+}

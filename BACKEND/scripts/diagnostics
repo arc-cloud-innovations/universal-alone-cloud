@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+
+echo "=========================================="
+echo "         ALONE Android Diagnostics        "
+echo "=========================================="
+
+GREEN="\033[92m"
+RED="\033[91m"
+YELLOW="\033[93m"
+RESET="\033[0m"
+
+# 1. Java check
+if command -v java >/dev/null 2>&1; then
+    JAVA_VER=$(java -version 2>&1 | head -n 1)
+    echo -e "${GREEN}✓${RESET} Java: $JAVA_VER"
+else
+    echo -e "${RED}✗${RESET} Java is not installed."
+fi
+
+# 2. Android SDK check
+ANDROID_SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+if [ -d "$ANDROID_SDK" ]; then
+    echo -e "${GREEN}✓${RESET} Android SDK: $ANDROID_SDK"
+else
+    echo -e "${RED}✗${RESET} Android SDK missing at $ANDROID_SDK"
+fi
+
+# 3. ADB check
+if command -v adb >/dev/null 2>&1; then
+    echo -e "${GREEN}✓${RESET} ADB tool: $(which adb)"
+    DEVICES=$(adb devices | grep -v "List" | grep "device" | wc -l | tr -d ' ')
+    echo -e "${GREEN}✓${RESET} Connected Android devices: $DEVICES"
+else
+    echo -e "${YELLOW}⚠${RESET} ADB tool not in PATH."
+fi
+
+# 4. Gradle build check
+ROOT_DIR="$(dirname "$0")/../android/alone"
+if [ -f "$ROOT_DIR/gradlew" ]; then
+    echo -e "${GREEN}✓${RESET} Gradle wrapper: Present"
+else
+    echo -e "${RED}✗${RESET} Gradle wrapper missing in $ROOT_DIR"
+fi
+
+# 5. Compiled APK check
+APK_PATH="$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+if [ -f "$APK_PATH" ]; then
+    SIZE=$(ls -lh "$APK_PATH" | awk '{print $5}')
+    echo -e "${GREEN}✓${RESET} Compiled Debug APK: Ready ($SIZE)"
+else
+    echo -e "${YELLOW}⚠${RESET} Debug APK not built yet. Run 'scripts/setup' to compile."
+fi
+
+# 6. Brain prompt & schema check
+if python3 "$(dirname "$0")/../brain/test/test_prompts.py" >/dev/null 2>&1; then
+    echo -e "${GREEN}✓${RESET} Brain Prompts & Schemas: Verified"
+else
+    echo -e "${RED}✗${RESET} Brain prompt verification failed"
+fi
+
+echo "=========================================="
+echo "ALONE Android-First MVP is ready."
+echo "=========================================="

@@ -1,0 +1,1 @@
+{"concept": "default_branch", "description": "The base branch (usually main) configured as default for commits and PR bases.", "rule": "Never direct push to main without feature branch and PR workflow."}

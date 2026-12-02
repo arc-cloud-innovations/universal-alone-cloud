@@ -1,0 +1,106 @@
+{
+  "github_repo_analysis": {
+    "id": "strat_gh_analysis_001",
+    "strategy_name": "GitHub Repository Analysis",
+    "strategy_slug": "github_repo_analysis",
+    "description": "Inspects code structure, dependencies, syntax, security hotspots, and generates actionable findings.",
+    "problem_category": "GITHUB_ANALYSIS",
+    "applicable_conditions": {
+      "requires_github": true,
+      "read_only": true
+    },
+    "required_capabilities": [
+      "github:contents:read",
+      "github:metadata:read"
+    ],
+    "risk_level": "LOW",
+    "requires_approval": false,
+    "active_version": 1,
+    "success_rate": 0.98,
+    "failure_rate": 0.02,
+    "sample_size": 45,
+    "status": "ACTIVE",
+    "versions": [
+      {
+        "version": 1,
+        "planning_sequence": [
+          "verify_access",
+          "scan_metadata",
+          "inspect_dependencies",
+          "generate_findings"
+        ],
+        "execution_steps": [
+          "verify_github_access",
+          "inspect_metadata_and_branches",
+          "audit_source_code_and_deps",
+          "generate_audit_report"
+        ],
+        "expected_outcomes": [
+          "verified_findings_report",
+          "code_health_metrics"
+        ],
+        "known_limitations": [
+          "Read-only; does not modify code directly"
+        ],
+        "change_reason": "Initial proven baseline",
+        "is_active": true
+      }
+    ]
+  },
+  "github_fix_and_pr": {
+    "id": "strat_gh_fix_pr_002",
+    "strategy_name": "GitHub Issue Fix & Pull Request",
+    "strategy_slug": "github_fix_and_pr",
+    "description": "Identifies problems, branches out, applies clean fixes, runs verification checks, and opens an authorized pull request.",
+    "problem_category": "PR_GENERATION",
+    "applicable_conditions": {
+      "requires_github": true,
+      "requires_write": true
+    },
+    "required_capabilities": [
+      "github:contents:write",
+      "github:pull_requests:write"
+    ],
+    "risk_level": "HIGH",
+    "requires_approval": true,
+    "active_version": 1,
+    "success_rate": 0.939,
+    "failure_rate": 0.061,
+    "sample_size": 33,
+    "status": "ACTIVE",
+    "versions": [
+      {
+        "version": 1,
+        "planning_sequence": [
+          "verify_access",
+          "analyze_issues",
+          "branch",
+          "patch",
+          "commit",
+          "open_pr",
+          "verify_pr"
+        ],
+        "execution_steps": [
+          "verify_github_access",
+          "analyze_repository_structure",
+          "create_fix_branch",
+          "apply_code_fixes",
+          "commit_and_push",
+          "create_pull_request",
+          "verify_pull_request"
+        ],
+        "expected_outcomes": [
+          "created_branch",
+          "clean_commit",
+          "active_pull_request"
+        ],
+        "known_limitations": [
+          "Requires explicit user approval before branch push and PR creation"
+        ],
+        "change_reason": "Standard production patch workflow",
+        "is_active": true
+      }
+    ],
+    "updated_at": "2026-11-01T19:30:30.036501+00:00"
+  }
+}

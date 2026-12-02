@@ -1,0 +1,1 @@
+{"tool": "github_create_issue", "valid_arguments": {"repo": "arc-cloud-cli", "title": "Fix token refresh", "body": "Details here"}, "invalid_arguments": {"repo": "arc-cloud-cli"}}

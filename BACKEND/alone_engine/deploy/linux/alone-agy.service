@@ -1,0 +1,41 @@
+[Unit]
+Description=ALONE Antigravity CLI + Supabase Cloud Worker
+Documentation=https://aloneengine.vercel.app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# ── Identity ──────────────────────────────────────────────────────────────────
+User=__USER__
+Group=__USER__
+
+# ── Working directory (repo root) ─────────────────────────────────────────────
+WorkingDirectory=__INSTALL_DIR__
+
+# ── PATH: venv first, then agy location, then system ─────────────────────────
+Environment="PATH=__HOME__/.local/bin:__INSTALL_DIR__/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+
+# ── Cross-platform workspace roots ────────────────────────────────────────────
+Environment="ALONE_WORKSPACE_DIR=__INSTALL_DIR__"
+Environment="ALONE_WORKSPACES_ROOT=__WORKSPACES_DIR__"
+
+# ── Vercel backend URL (update if you self-host) ──────────────────────────────
+Environment="ALONE_BACKEND_URL=https://aloneengine.vercel.app"
+
+# ── OPTIONAL: set your Supabase/AGY secrets here (or use a .env file) ─────────
+# Environment="SUPABASE_SERVICE_ROLE_KEY=your_key_here"
+# Environment="AGY_API_KEY=your_key_here"
+
+# ── Process ───────────────────────────────────────────────────────────────────
+ExecStart=__INSTALL_DIR__/.venv/bin/python3 __INSTALL_DIR__/alone_antigravity_cloud_daemon.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# ── Hardening ─────────────────────────────────────────────────────────────────
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

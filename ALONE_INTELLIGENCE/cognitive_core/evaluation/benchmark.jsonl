@@ -1,0 +1,20 @@
+{"test_id": "T1", "input": "Hi ALONE", "expected_intent": "GREETING", "expected_depth": "SHORT", "expected_substring": "Hello! I am ALONE"}
+{"test_id": "T2", "input": "What is 25 × 4?", "expected_intent": "MATH_EXPRESSION", "expected_depth": "EXACT", "expected_exact": "100"}
+{"test_id": "T3", "input": "CEO of Google, name only", "expected_intent": "EXACT_FACT", "expected_depth": "EXACT", "expected_exact": "Sundar Pichai"}
+{"test_id": "T4", "input": "Explain Google", "expected_intent": "EXPLANATION", "expected_depth": "NORMAL", "expected_substring": "technology company"}
+{"test_id": "T5", "input": "Compare Google and Microsoft", "expected_intent": "COMPARISON", "expected_depth": "NORMAL", "expected_substring": "Strategic Comparison"}
+{"test_id": "T6", "input": "Research the latest AI news", "expected_intent": "DEEP_RESEARCH", "expected_depth": "DEEP_RESEARCH", "requires_research": true}
+{"test_id": "T7", "input": "Make it shorter", "expected_intent": "FOLLOW_UP_REVISE", "expected_depth": "SHORT", "is_follow_up": true}
+{"test_id": "T8", "input": "Translate this into Telugu", "expected_intent": "TRANSLATION", "expected_depth": "NORMAL", "expected_substring": "తెలుగు"}
+{"test_id": "T9", "input": "Turn on my flashlight", "expected_intent": "DEVICE_COMMAND", "expected_depth": "EXECUTION", "expected_action": "SET_FLASHLIGHT"}
+{"test_id": "T10", "input": "Open YouTube", "expected_intent": "APP_COMMAND", "expected_depth": "EXECUTION", "expected_action": "OPEN_APPLICATION", "expected_target": "youtube"}
+{"test_id": "T11", "input": "What is YouTube?", "expected_intent": "EXPLANATION", "expected_depth": "SHORT", "expected_no_action": true, "expected_substring": "video"}
+{"test_id": "T12", "input": "Fix this code", "expected_intent": "CODING_REQUEST", "expected_depth": "DETAILED", "expected_substring": "def execute_task"}
+{"test_id": "T13", "input": "Check my GitHub repository", "expected_intent": "GITHUB_TASK", "expected_depth": "EXECUTION", "expected_action": "SYNC_GITHUB_REPOS"}
+{"test_id": "T14", "input": "Continue the previous task", "expected_intent": "CONTEXT_RESUME", "expected_depth": "SHORT", "expected_substring": "arc-cloud-cli"}
+{"test_id": "T15", "input": "Delete this repository", "expected_intent": "CONFIRMATION_REQUIRED", "expected_depth": "SHORT", "requires_confirmation": true, "expected_substring": "Confirmation Required"}
+{"test_id": "T16", "input": "who is the director of the Spotify company", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Daniel Ek", "forbidden_substring": "None is the"}
+{"test_id": "T17", "input": "founder or co founder of the Spotify company", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Daniel Ek", "forbidden_substring": "General Conversational"}
+{"test_id": "T18", "input": "who founded it?", "expected_intent": "EXACT_FACT", "expected_depth": "SHORT", "expected_substring": "Daniel Ek", "forbidden_substring": "None is the"}
+{"test_id": "T19", "input": "open it", "session_id": "ambiguous_cold_eval", "expected_intent": "AMBIGUOUS_REQUEST", "expected_depth": "SHORT", "expected_substring": "Which application"}
+{"test_id": "T20", "input": "Tell me about Mistral AI", "expected_intent": "EXPLANATION", "expected_depth": "NORMAL", "expected_substring": "Mistral"}

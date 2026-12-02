@@ -1,0 +1,1 @@
+{"framework": "pytest", "pattern": "def test_should_handle_edge_case()"}

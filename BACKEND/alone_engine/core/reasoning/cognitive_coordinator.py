@@ -1,0 +1,2 @@
+class CognitiveCoordinator:
+    pass

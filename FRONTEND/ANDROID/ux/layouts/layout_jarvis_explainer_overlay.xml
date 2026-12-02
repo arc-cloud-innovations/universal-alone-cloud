@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ALONE Jarvis Explainer Overlay
+  A full-screen transparent/blur overlay that displays an AI explanation
+  line by line in a Jarvis-style natural language reading mode.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/jarvisOverlayRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#CC000000"
+    android:visibility="gone">
+
+    <!-- Blurred glass card panel (center stage) -->
+    <LinearLayout
+        android:id="@+id/jarvisCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_marginStart="24dp"
+        android:layout_marginEnd="24dp"
+        android:background="@drawable/alone_jarvis_card_bg"
+        android:elevation="24dp"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingTop="28dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="28dp">
+
+        <!-- Header row: ALONE icon + label + close -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <!-- Pulse/spark icon -->
+            <ImageView
+                android:id="@+id/ivJarvisIcon"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:src="@drawable/ic_gemini_sparkle"
+                android:contentDescription="ALONE"
+                app:tint="#7C9EFF" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:text="ALONE"
+                android:textColor="#C8D6FF"
+                android:textSize="13sp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.1" />
+
+            <!-- Dismiss X -->
+            <ImageView
+                android:id="@+id/btnJarvisClose"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:src="@drawable/ic_gemini_close"
+                app:tint="#7C9EFF"
+                android:padding="4dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Close explanation" />
+        </LinearLayout>
+
+        <!-- Divider -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="20dp"
+            android:background="#33FFFFFF" />
+
+        <!-- Scrollable explanation text area -->
+        <ScrollView
+            android:id="@+id/jarvisScrollView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxHeight="320dp"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <TextView
+                android:id="@+id/tvJarvisExplanation"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif"
+                android:lineSpacingExtra="6dp"
+                android:text=""
+                android:textColor="#E8EFFF"
+                android:textSize="15sp" />
+        </ScrollView>
+
+        <!-- Currently Speaking line indicator -->
+        <LinearLayout
+            android:id="@+id/jarvisSpeakingRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <!-- Animated dot indicator -->
+            <View
+                android:id="@+id/jarvisPulseDot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:background="@drawable/alone_jarvis_pulse_dot"
+                android:layout_marginEnd="10dp" />
+
+            <TextView
+                android:id="@+id/tvJarvisSpeakingLine"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="#7C9EFF"
+                android:textSize="14sp"
+                android:maxLines="2"
+                android:ellipsize="end" />
+        </LinearLayout>
+
+        <!-- Bottom control row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <!-- Pause / Resume TTS -->
+            <LinearLayout
+                android:id="@+id/btnJarvisPause"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/alone_jarvis_btn_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp">
+
+                <ImageView
+                    android:id="@+id/ivJarvisPauseIcon"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:src="@drawable/ic_gemini_mic"
+                    app:tint="#E8EFFF"
+                    android:contentDescription="Pause" />
+
+                <TextView
+                    android:id="@+id/tvJarvisPauseLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Pause"
+                    android:textColor="#E8EFFF"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- Close / Done -->
+            <LinearLayout
+                android:id="@+id/btnJarvisDone"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/alone_jarvis_btn_primary_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Done"
+                    android:textColor="#0A0E1A"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Tap outside to dismiss -->
+    <View
+        android:id="@+id/jarvisBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="false" />
+
+</FrameLayout>

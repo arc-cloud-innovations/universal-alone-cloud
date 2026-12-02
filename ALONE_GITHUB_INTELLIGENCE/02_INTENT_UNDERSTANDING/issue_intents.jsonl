@@ -1,0 +1,2 @@
+{"user": "Create an issue for UI button overflow", "intent": "CREATE_REPOSITORY_ISSUE", "tool": "github_create_issue"}
+{"user": "What open issues do I have?", "intent": "LIST_REPOSITORY_ISSUES", "tool": "github_list_issues"}

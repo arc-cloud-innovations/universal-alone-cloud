@@ -1,0 +1,94 @@
+version: '3.8'
+
+services:
+  # Traefik Edge API Gateway & Zero-Trust Reverse Proxy
+  gateway:
+    image: traefik:v3.1
+    container_name: alone-gateway
+    restart: unless-stopped
+    command:
+      - "--api.insecure=false"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080" # Traefik dashboard (admin only)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./gateway/traefik.yml:/etc/traefik/traefik.yml:ro
+    networks:
+      - alone-net
+    depends_on:
+      - alone-engine
+
+  # ALONE Assistant Engine (Stateless Microservice)
+  alone-engine:
+    build:
+      context: ../backend/alone_engine
+      dockerfile: Dockerfile
+    container_name: alone-engine
+    restart: unless-stopped
+    environment:
+      - ALONE_ENV=production
+      - DATABASE_URL=postgresql+asyncpg://alone_user:alone_secure_pass_2026@postgres:5432/alone_db
+      - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=alone-jwt-super-secret-key-production-32b
+      - STONE_MODEL_VERSION=1.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.alone.rule=Host(`alone.local`) || PathPrefix(`/api`) || PathPrefix(`/command`) || PathPrefix(`/ws`)"
+      - "traefik.http.routers.alone.entrypoints=web"
+      - "traefik.http.services.alone.loadbalancer.server.port=8000"
+    networks:
+      - alone-net
+
+  # PostgreSQL Enterprise Persistence
+  postgres:
+    image: postgres:16-alpine
+    container_name: alone-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: alone_user
+      POSTGRES_PASSWORD: alone_secure_pass_2026
+      POSTGRES_DB: alone_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alone_user -d alone_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - alone-net
+
+  # Redis Distributed Event Bus & State Machine Cache
+  redis:
+    image: redis:7-alpine
+    container_name: alone-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - alone-net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  alone-net:
+    driver: bridge

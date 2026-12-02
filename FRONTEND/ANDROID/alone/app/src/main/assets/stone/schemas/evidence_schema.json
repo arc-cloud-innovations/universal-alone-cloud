@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "StoneEvidenceSchema",
+  "type": "object",
+  "properties": {
+    "claim": { "type": "string" },
+    "source": { "type": "string" },
+    "source_url": { "type": "string" },
+    "source_title": { "type": "string" },
+    "retrieved_at": { "type": "integer" },
+    "confidence": { "type": "number" },
+    "supporting_text": { "type": "string" }
+  },
+  "required": ["claim", "source", "source_url"]
+}

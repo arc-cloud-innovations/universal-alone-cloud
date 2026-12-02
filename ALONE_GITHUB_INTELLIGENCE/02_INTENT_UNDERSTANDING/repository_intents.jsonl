@@ -1,0 +1,2 @@
+{"user": "Show all repositories in my connected GitHub account", "intent": "LIST_AUTHORIZED_REPOSITORIES", "tool": "github_list_repositories"}
+{"user": "Explain the architecture of arc-cloud-cli", "intent": "INSPECT_REPOSITORY_ARCHITECTURE", "tool": "github_get_repository"}

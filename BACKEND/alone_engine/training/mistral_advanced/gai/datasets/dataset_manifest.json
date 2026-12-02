@@ -1,0 +1,10 @@
+{
+  "dataset_name": "ALONE-GITHUB-ENGINEERING-DATASET-1.0",
+  "files": {
+    "github_operations.jsonl": 3,
+    "repository_intelligence.jsonl": 2,
+    "software_engineering.jsonl": 2,
+    "task_planning.jsonl": 1,
+    "dpo_preference_pairs.jsonl": 2
+  }
+}

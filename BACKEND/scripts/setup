@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -e
+
+echo "=== ALONE Android Setup ==="
+
+# Check Java
+if [ -z "$JAVA_HOME" ]; then
+    if [ -d "/opt/homebrew/Cellar/openjdk@17" ]; then
+        export JAVA_HOME=$(find /opt/homebrew/Cellar/openjdk@17 -name "Home" | head -n 1)
+    fi
+fi
+
+echo "✓ Using Java: ${JAVA_HOME:-$(which java)}"
+
+# Check Android SDK
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+if [ -d "$ANDROID_HOME" ]; then
+    echo "✓ Android SDK detected at $ANDROID_HOME"
+else
+    echo "⚠ Warning: Android SDK not found at $ANDROID_HOME"
+fi
+
+# Build project
+echo "Building ALONE Android application..."
+cd "$(dirname "$0")/../android/alone"
+./gradlew assembleDebug
+
+echo ""
+echo "✓ Setup complete! Debug APK available at:"
+echo "  android/alone/app/build/outputs/apk/debug/app-debug.apk"

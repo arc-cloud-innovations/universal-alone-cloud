@@ -1,0 +1,44 @@
+services:
+  backend:
+    build:
+      context: ./BACKEND/alone_engine
+      dockerfile: Dockerfile
+    container_name: alone-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./BACKEND/alone_engine/.env.example
+    environment:
+      - PYTHONPATH=/app
+    command: uvicorn api.index:app --host 0.0.0.0 --port 8000
+    depends_on:
+      - postgres
+
+  frontend-web:
+    image: python:3.12-slim
+    container_name: alone-frontend-web
+    working_dir: /srv/web
+    volumes:
+      - ./FRONTEND/WEB:/srv/web:ro
+    ports:
+      - "3000:3000"
+    command: python3 -m http.server 3000
+    depends_on:
+      - backend
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: alone-pgvector
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: alone
+      POSTGRES_PASSWORD: alone_dev_password
+      POSTGRES_DB: alone_rag
+    volumes:
+      - alone_pgdata:/var/lib/postgresql/data
+      - ./DATABASE/supabase/migrations/20261132_alone_rag_vector_memory.sql:/docker-entrypoint-initdb.d/01_rag_vector_memory.sql:ro
+
+volumes:
+  alone_pgdata:
+

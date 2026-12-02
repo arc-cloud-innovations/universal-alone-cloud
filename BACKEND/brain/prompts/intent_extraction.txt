@@ -1,0 +1,10 @@
+Extract intent and parameters from the following user command:
+"{{USER_COMMAND}}"
+
+Output must conform to:
+{
+  "intent": "OPEN_APPLICATION" | "CLOSE_APPLICATION" | "SYSTEM_INFO" | "SEARCH_WEB" | "UNKNOWN",
+  "target": "target string or null",
+  "parameters": {},
+  "requires_confirmation": false
+}

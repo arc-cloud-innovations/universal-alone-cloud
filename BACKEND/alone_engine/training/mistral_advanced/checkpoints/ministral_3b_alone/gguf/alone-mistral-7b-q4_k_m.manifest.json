@@ -1,0 +1,12 @@
+{
+  "model_architecture": "mistral",
+  "context_length": 32768,
+  "quantization": "Q4_K_M",
+  "base_format": "gguf-v3",
+  "intended_runtime": "llama.cpp / ALONE Android Native Executor / Ollama",
+  "chat_template": "mistral-instruct-v3-alone",
+  "stop_tokens": [
+    "</s>",
+    "[/INST]"
+  ]
+}

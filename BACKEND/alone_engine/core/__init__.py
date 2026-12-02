@@ -1,0 +1,1 @@
+"""ALONE Core Intelligence Architecture."""

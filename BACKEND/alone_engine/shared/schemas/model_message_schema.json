@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AloneInterModelMessageSchema",
+  "type": "object",
+  "properties": {
+    "task_id": {"type": "string"},
+    "source": {"type": "string", "enum": ["orchestrator", "planning", "researching", "execution"]},
+    "target": {"type": "string", "enum": ["orchestrator", "planning", "researching", "execution"]},
+    "operation": {"type": "string"},
+    "payload": {"type": "object"},
+    "expected_output": {"type": "string"},
+    "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "failed"]}
+  },
+  "required": ["task_id", "source", "target", "operation", "payload", "status"]
+}
