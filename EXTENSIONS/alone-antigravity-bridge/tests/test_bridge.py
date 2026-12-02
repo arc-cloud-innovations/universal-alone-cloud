@@ -163,6 +163,17 @@ class TestAloneAntigravityBridge(unittest.TestCase):
         self.assertEqual(len(self.core.conversations.get_alone_history("conv_dual")), 1)
         self.assertEqual(len(self.core.conversations.get_antigravity_history(agy_conv)), 1)
 
+    def test_11_jwt_and_hmac_headers_and_latest_task_fallback(self) -> None:
+        self.core.connection.user_token = "jwt_test_token"
+        headers = self.core.connection._auth_headers(b"{}")
+        self.assertIn("X-Alone-Signature", headers)
+        self.assertEqual(headers["Authorization"], "Bearer jwt_test_token")
+
+        srv = AloneBridgeMCPServer()
+        latest = srv.handle_request({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "alone_get_task", "arguments": {"task_id": "latest"}}})
+        body = json.loads(latest["result"]["content"][0]["text"])
+        self.assertIn("error", body)
+
 
 if __name__ == "__main__":
     unittest.main()

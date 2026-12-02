@@ -31,11 +31,24 @@ class AloneConnectionManager:
         self.env_cfg: Dict[str, Any] = envs[self.env_name]
         self.backend_url = (os.getenv("ALONE_BACKEND_URL") or self.env_cfg["backend_url"]).rstrip("/")
         self.timeout_s = int(self.env_cfg.get("request_timeout_s", 20))
+        self.user_token = os.getenv("ALONE_USER_TOKEN", "").strip()
         self.auth = auth_manager or AuthenticationManager(
             device_id=os.getenv("ALONE_BRIDGE_DEVICE_ID", "bridge_antigravity_host"),
             shared_secret=os.getenv("ALONE_WORKER_HMAC_SECRET", ""),
         )
         self.diagnostics = DiagnosticsSnapshot(connection_status=ConnectionStatus.DISCONNECTED)
+
+    def has_credentials(self) -> bool:
+        return bool(self.auth._secret or self.user_token or os.getenv("ALONE_USER_TOKEN", "").strip())
+
+    def _auth_headers(self, body: bytes = b"") -> Dict[str, str]:
+        headers: Dict[str, str] = {}
+        if self.auth._secret:
+            headers.update(self.auth.sign_request(body))
+        tok = self.user_token or os.getenv("ALONE_USER_TOKEN", "").strip()
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        return headers
 
     def validate_service_identity(self) -> bool:
         self.diagnostics.connection_status = ConnectionStatus.CONNECTING
@@ -44,6 +57,7 @@ class AloneConnectionManager:
             with urlopen(req, timeout=self.timeout_s) as resp:
                 ok = 200 <= resp.status < 300
                 self.diagnostics.connection_status = ConnectionStatus.READY if ok else ConnectionStatus.ERROR
+                self.diagnostics.auth_status = "AUTHENTICATED" if (ok and self.has_credentials()) else ("PUBLIC_HEALTH_ONLY" if ok else "ERROR")
                 return ok
         except (URLError, HTTPError, TimeoutError) as exc:
             self.diagnostics.connection_status = ConnectionStatus.ERROR
@@ -53,14 +67,13 @@ class AloneConnectionManager:
     def post_signed(self, path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json"}
-        if self.auth._secret:
-            headers.update(self.auth.sign_request(body))
+        headers.update(self._auth_headers(body))
         req = Request(f"{self.backend_url}{path}", data=body, headers=headers, method="POST")
         with urlopen(req, timeout=self.timeout_s) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def get_json(self, path: str, bearer_token: Optional[str] = None) -> Dict[str, Any]:
-        headers: Dict[str, str] = {}
+        headers = self._auth_headers()
         if bearer_token:
             headers["Authorization"] = f"Bearer {bearer_token}"
         req = Request(f"{self.backend_url}{path}", headers=headers, method="GET")

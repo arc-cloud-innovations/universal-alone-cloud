@@ -5,7 +5,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 BRIDGE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BRIDGE_ROOT))
@@ -15,7 +15,7 @@ from src.events.event_manager import ExecutionEvent  # noqa: E402
 from src.tasks.task_manager import TaskLifecycleState  # noqa: E402
 
 TOOLS = [
-    {"name": "alone_get_task", "description": "Fetch an ALONE task by task_id.", "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]}},
+    {"name": "alone_get_task", "description": "Fetch an ALONE task by task_id (or 'latest' for next pending task).", "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]}},
     {"name": "alone_get_project_context", "description": "Fetch ALONE Bridge diagnostics, live Vercel backend health, and environment context.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "alone_get_repository_context", "description": "Fetch authorized GitHub repository context without exposing credentials.", "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]}},
     {"name": "alone_get_conversation_history", "description": "Fetch linked ALONE/Antigravity conversation history.", "inputSchema": {"type": "object", "properties": {"alone_conversation_id": {"type": "string"}}, "required": ["alone_conversation_id"]}},
@@ -32,13 +32,22 @@ class AloneBridgeMCPServer:
         self.core = AloneAntigravityBridgeCore(allowed_repositories=allowed)
         self.core.connection.diagnostics.mcp_connected = True
 
-    def _try_post_backend(self, path: str, payload: Dict[str, Any]) -> Dict[str, Any] | None:
-        if not self.core.auth._secret:
+    def _try_post_backend(self, path: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not self.core.connection.has_credentials():
             return None
         try:
             return self.core.connection.post_signed(path, payload)
         except Exception as exc:
             self.core.connection.diagnostics.record_error(f"Backend {path} failed: {exc}")
+            return None
+
+    def _try_get_backend(self, path: str) -> Optional[Dict[str, Any]]:
+        if not self.core.connection.has_credentials():
+            return None
+        try:
+            return self.core.connection.get_json(path)
+        except Exception as exc:
+            self.core.connection.diagnostics.record_error(f"Backend GET {path} failed: {exc}")
             return None
 
     def handle_request(self, req: Dict[str, Any]) -> Dict[str, Any]:
@@ -64,32 +73,67 @@ class AloneBridgeMCPServer:
             report["backend_url"] = self.core.connection.backend_url
             report["backend_reachable"] = backend_ok
             return report
+
         if name == "alone_get_task":
-            t = self.core.tasks.get_task(args["task_id"])
-            return {"task_id": t.task_id, "state": t.state.value, "repository": t.repository_name, "branch": t.branch_name} if t else {"error": "not_found"}
+            tid = args["task_id"]
+            t = self.core.tasks.get_task(tid)
+            if t:
+                return {"task_id": t.task_id, "state": t.state.value, "repository": t.repository_name, "branch": t.branch_name, "goal": t.description}
+            remote = self._try_get_backend("/v1/cloud/worker/tasks/pending" if tid == "latest" else f"/v1/cloud/tasks/{tid}")
+            return remote if remote is not None else {"error": "not_found"}
+
         if name == "alone_get_repository_context":
-            t = self.core.tasks.get_task(args["task_id"])
-            return {"repository": t.repository_name, "branch": t.branch_name} if t else {"error": "not_found"}
+            tid = args["task_id"]
+            t = self.core.tasks.get_task(tid)
+            if t:
+                return {"repository": t.repository_name, "branch": t.branch_name}
+            remote = self._try_get_backend(f"/v1/cloud/tasks/{tid}")
+            if isinstance(remote, dict):
+                return self.core.repos.sanitize_context_payload({
+                    "repository": remote.get("repository") or remote.get("project_id", ""),
+                    "branch": remote.get("branch_name", "main"),
+                    "task_id": tid,
+                })
+            return {"error": "not_found"}
+
         if name == "alone_get_conversation_history":
-            msgs = self.core.conversations.get_alone_history(args["alone_conversation_id"])
-            return {"messages": [{"role": m.role, "content": m.content, "task_id": m.task_id} for m in msgs]}
+            cid = args["alone_conversation_id"]
+            msgs = self.core.conversations.get_alone_history(cid)
+            if msgs:
+                return {"messages": [{"role": m.role, "content": m.content, "task_id": m.task_id} for m in msgs]}
+            remote = self._try_get_backend(f"/v1/cloud/conversations/{cid}/messages")
+            return remote if remote is not None else {"messages": []}
+
         if name == "alone_update_task_status":
-            t = self.core.tasks.transition(args["task_id"], TaskLifecycleState(args["status"]))
-            return {"task_id": t.task_id, "state": t.state.value}
+            tid = args["task_id"]
+            status_val = args["status"]
+            t = self.core.tasks.get_task(tid)
+            state_str = self.core.tasks.transition(tid, TaskLifecycleState(status_val)).state.value if t else status_val
+            remote = self._try_post_backend("/v1/cloud/worker/events", {"task_id": tid, "events": [{"event_type": "STEP_UPDATE", "message": f"State -> {state_str}"}]})
+            return {"task_id": tid, "state": state_str, "synced_to_backend": remote is not None}
+
         if name == "alone_publish_agent_event":
-            seq = len(self.core.events.list_events(args["task_id"])) + 1
-            ev = ExecutionEvent(event_id=f"ev_{args['task_id']}_{seq}", task_id=args["task_id"], sequence_number=seq, event_type=args["event_type"], message=args["message"])
+            tid = args["task_id"]
+            seq = len(self.core.events.list_events(tid)) + 1
+            ev = ExecutionEvent(event_id=f"ev_{tid}_{seq}", task_id=tid, sequence_number=seq, event_type=args["event_type"], message=args["message"])
             published = self.core.publish_event(ev)
-            remote = self._try_post_backend("/v1/cloud/worker/events", {"task_id": args["task_id"], "events": [{"sequence_number": seq, "event_type": args["event_type"], "message": args["message"]}]})
+            remote = self._try_post_backend("/v1/cloud/worker/events", {"task_id": tid, "events": [{"sequence_number": seq, "event_type": args["event_type"], "message": args["message"]}]})
             return {"published": published, "synced_to_backend": remote is not None}
+
         if name == "alone_request_user_approval":
-            t = self.core.tasks.transition(args["task_id"], TaskLifecycleState.WAITING_FOR_APPROVAL)
-            remote = self._try_post_backend("/v1/cloud/worker/approvals", {"task_id": args["task_id"], "action_type": "USER_CONFIRMATION", "description": args["description"]})
-            return {"task_id": t.task_id, "state": t.state.value, "synced_to_backend": remote is not None}
+            tid = args["task_id"]
+            t = self.core.tasks.get_task(tid)
+            state_str = self.core.tasks.transition(tid, TaskLifecycleState.WAITING_FOR_APPROVAL).state.value if t else TaskLifecycleState.WAITING_FOR_APPROVAL.value
+            remote = self._try_post_backend("/v1/cloud/worker/approvals", {"task_id": tid, "action_type": "USER_CONFIRMATION", "description": args["description"]})
+            return {"task_id": tid, "state": state_str, "synced_to_backend": remote is not None}
+
         if name == "alone_submit_execution_result":
-            t = self.core.tasks.transition(args["task_id"], TaskLifecycleState.COMPLETED)
-            remote = self._try_post_backend("/v1/cloud/worker/complete", {"task_id": args["task_id"], "status": "COMPLETED", "result_summary": args["summary"]})
-            return {"task_id": t.task_id, "state": t.state.value, "summary": args["summary"], "synced_to_backend": remote is not None}
+            tid = args["task_id"]
+            t = self.core.tasks.get_task(tid)
+            state_str = self.core.tasks.transition(tid, TaskLifecycleState.COMPLETED).state.value if t else TaskLifecycleState.COMPLETED.value
+            remote = self._try_post_backend("/v1/cloud/worker/complete", {"task_id": tid, "status": "COMPLETED", "result_summary": args["summary"]})
+            return {"task_id": tid, "state": state_str, "summary": args["summary"], "synced_to_backend": remote is not None}
+
         return {"error": f"Unknown tool: {name}"}
 
 
