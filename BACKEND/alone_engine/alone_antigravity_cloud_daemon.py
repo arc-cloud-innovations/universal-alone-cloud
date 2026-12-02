@@ -873,7 +873,9 @@ class AntigravityCloudDaemon:
         to compile the user's raw task/command into an exact, unambiguous prompt for Antigravity CLI."""
         is_gh_task = self._is_github_repo_task(raw_goal)
         ssh_repo, ssh_branch = self._resolve_repo_via_ssh(raw_goal, gh_ctx) if is_gh_task else ("", "")
-        source_ws = self.bridge.workspace_manager.active_workspace
+        source_ws = active_ws if os.path.isdir(os.path.join(active_ws, "FRONTEND")) else self.bridge.workspace_manager.active_workspace
+        if not os.path.isdir(os.path.join(source_ws, "FRONTEND")):
+            source_ws = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
         # Discover relevant local files for code/feature tasks
         discovered_files: List[str] = []
@@ -968,6 +970,9 @@ class AntigravityCloudDaemon:
         normalized_cmd = raw_goal.strip()
         for typo, fix in (("delate", "delete"), ("in side of", "inside"), ("in to", "into"), ("total ALONE", "the entire ALONE")):
             normalized_cmd = normalized_cmd.replace(typo, fix).replace(typo.capitalize(), fix)
+
+        if not is_gh_task and any(w in raw_goal.lower() for w in ("change", "create", "add", "update", "fix", "implement", "modify", "edit", "build", "feature")):
+            intent_name = "CODE_FEATURE_TASK"
 
         parts = [f"Objective ({intent_name}): {normalized_cmd}"]
         if is_gh_task and ssh_repo:
