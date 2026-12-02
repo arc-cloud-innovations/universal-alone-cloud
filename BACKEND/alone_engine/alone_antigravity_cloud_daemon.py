@@ -769,6 +769,87 @@ class AntigravityCloudDaemon:
             logger.warning(f"Dynamic SSH workspace checkout skipped ({e}); using {fallback_ws}")
             return fallback_ws
 
+    async def _push_local_project_to_github(
+        self, goal: str, gh_ctx: Dict[str, str], source_ws: str, user_id: Optional[str]
+    ) -> Optional[str]:
+        """Fast, reliable large-project push from macOS to GitHub.
+        Excludes build artifacts, .venv, APKs/AABs, and >49MB binaries so pushes never hit GitHub's 100MB limit or HTTP/2 timeouts."""
+        g_low = goal.lower()
+        is_project_push = any(k in g_low for k in ("deploy", "push", "upload", "sync")) and any(
+            k in g_low for k in ("project", "structure", "alone", "codebase", "repo", "repository")
+        )
+        if not is_project_push or not os.path.isdir(source_ws):
+            return None
+        try:
+            full_name, branch = self._resolve_repo_via_ssh(goal, gh_ctx)
+            if not full_name or "/" not in full_name:
+                return None
+            live_tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+            remote_url = (
+                f"https://x-access-token:{live_tok}@github.com/{full_name}.git"
+                if live_tok
+                else f"git@github.com:{full_name}.git"
+            )
+            uid_short = (user_id or "default")[:8]
+            target_dir = os.path.join(
+                os.getenv("ALONE_WORKSPACES_ROOT", "/tmp/alone_workspaces"),
+                uid_short,
+                full_name.split("/")[-1],
+            )
+            os.makedirs(os.path.dirname(target_dir), exist_ok=True)
+            if os.path.isdir(os.path.join(target_dir, ".git")):
+                subprocess.run(["git", "-C", target_dir, "remote", "set-url", "origin", remote_url], check=False, timeout=15)
+                subprocess.run(["git", "-C", target_dir, "fetch", "origin"], check=False, timeout=60)
+                subprocess.run(["git", "-C", target_dir, "checkout", branch], check=False, timeout=15)
+                subprocess.run(["git", "-C", target_dir, "pull", "--ff-only", "origin", branch], check=False, timeout=60)
+            else:
+                subprocess.run(["git", "clone", "--depth=1", "--branch", branch, remote_url, target_dir], check=True, timeout=90)
+
+            rsync_cmd = [
+                "rsync", "-a", "--delete", "--max-size=49m",
+                "--exclude=.git", "--exclude=.venv", "--exclude=node_modules",
+                "--exclude=build", "--exclude=.gradle", "--exclude=__pycache__",
+                "--exclude=*.apk", "--exclude=*.aab", "--exclude=*.safetensors",
+                "--exclude=*.bin", "--exclude=*.gguf", "--exclude=*.pt", "--exclude=*.pth",
+                "--exclude=.env*",
+                f"{source_ws.rstrip('/')}/", f"{target_dir.rstrip('/')}/",
+            ]
+            subprocess.run(rsync_cmd, check=True, timeout=120)
+            subprocess.run(["git", "-C", target_dir, "add", "-A"], check=True, timeout=60)
+            st = subprocess.run(["git", "-C", target_dir, "status", "--porcelain"], capture_output=True, text=True, timeout=30)
+            if not st.stdout.strip():
+                return f"`{full_name}` (`{branch}`) is already up to date with `{os.path.basename(source_ws)}`."
+            subprocess.run(
+                ["git", "-C", target_dir, "commit", "-m", "chore: deploy ALONE project structure via ALONE MacOS Bridge"],
+                check=True,
+                timeout=60,
+            )
+            push_proc = subprocess.run(
+                [
+                    "git", "-C", target_dir,
+                    "-c", "http.postBuffer=524288000",
+                    "-c", "http.version=HTTP/1.1",
+                    "-c", "http.lowSpeedLimit=0",
+                    "-c", "http.lowSpeedTime=999999",
+                    "push", "origin", branch,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            if push_proc.returncode != 0:
+                raise RuntimeError(push_proc.stderr.strip() or push_proc.stdout.strip())
+            sha_proc = subprocess.run(["git", "-C", target_dir, "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+            sha = sha_proc.stdout.strip()
+            return (
+                f"Deployed `{os.path.basename(source_ws)}` project structure to `{full_name}` (`{branch}`).\n\n"
+                f"- **Commit**: `{sha}`\n"
+                f"- **Link**: https://github.com/{full_name}/commit/{sha}"
+            )
+        except Exception as e:
+            logger.warning(f"Large-project macOS push failed: {e}")
+            return None
+
     _QUOTA_PATTERNS = (
         "individual quota reached",
         "quota reached",
@@ -1011,9 +1092,10 @@ class AntigravityCloudDaemon:
                         "[GitHub Tool Context — Live SSH & GitHub App]\n"
                         f"- Authorized GitHub User: @{gh_ctx.get('username') or 'connected'}\n"
                         f"- Live Repositories: {gh_ctx.get('repos') or gh_ctx.get('repo') or 'query via GitHub API'}\n"
+                        f"- Source Project Path: {self.bridge.workspace_manager.active_workspace}\n"
                         f"- Pre-Synced SSH Workspace: {active_ws} (branch: {os.environ.get('ALONE_ACTIVE_GITHUB_BRANCH', 'main')})\n"
                         f"- Credentials Ready: GH_TOKEN/GITHUB_TOKEN={gh_ctx.get('has_token')}, GIT_SSH_COMMAND={'set' if os.environ.get('GIT_SSH_COMMAND') else 'unset'}\n"
-                        "- Instructions: For repository contents, branches, cloning, fetching, or pushing, use SSH (`git@github.com:<owner>/<repo>.git` with `GIT_SSH_COMMAND`) directly. For listing/creating/deleting repos, query GitHub API live (`https://api.github.com/user/repos` with `$GITHUB_TOKEN`). NEVER read or rely on saved/cached repository data in Supabase (`github_repositories`). ALWAYS output a clear final response stating the exact result (created/deleted path and commit SHA, or if the target was not found).\n\n"
+                        "- Instructions: For repository contents, branches, cloning, fetching, or pushing, use SSH (`git@github.com:<owner>/<repo>.git` with `GIT_SSH_COMMAND`) or `https://x-access-token:$GITHUB_TOKEN@github.com/<owner>/<repo>.git`. For large project pushes, exclude `build/`, `.venv/`, `*.apk`, `*.aab`, `*.safetensors`, and files >49MB, and push with `git -c http.postBuffer=524288000 -c http.version=HTTP/1.1 push origin <branch>`. For listing/creating/deleting repos, query GitHub API live (`https://api.github.com/user/repos` or `/installation/repositories` with `$GITHUB_TOKEN`). NEVER read or rely on saved/cached repository data in Supabase (`github_repositories`). ALWAYS output a clear final response stating the exact result (created/deleted/pushed path and commit SHA, or if the target was not found).\n\n"
                         f"User Task: {goal}"
                     )
                 else:
@@ -1072,6 +1154,14 @@ class AntigravityCloudDaemon:
                     if self._is_quota_error(full_response) or self._is_quota_error(msg):
                         logger.warning(f"[{task_id}] AGY quota reached — trying direct macOS GitHub execution first.")
                         try:
+                            push_res = await self._push_local_project_to_github(
+                                goal, gh_ctx, self.bridge.workspace_manager.active_workspace, task_user_id
+                            )
+                            if push_res:
+                                full_response = push_res
+                                quota_redirected = False
+                                logger.info(f"[{task_id}] Direct macOS large-project push succeeded.")
+                                return
                             from api.v1.cloud_pipeline_routes import _github_execute_repo_action
                             gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
                             ssh_repo, ssh_branch = self._resolve_repo_via_ssh(goal, gh_ctx)
@@ -1125,7 +1215,7 @@ class AntigravityCloudDaemon:
                         data=event_data,
                     )
 
-            stream_timeout = 120.0 if is_plan_only else 180.0
+            stream_timeout = 120.0 if is_plan_only else 420.0
             try:
                 await asyncio.wait_for(_consume_stream(), timeout=stream_timeout)
             except (asyncio.TimeoutError, TimeoutError):
