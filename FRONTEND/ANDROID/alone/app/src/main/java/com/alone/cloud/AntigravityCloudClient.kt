@@ -155,7 +155,7 @@ class AntigravityCloudClient private constructor(private val appContext: Context
                                 else -> "ONLINE (Vercel Pipeline)"
                             },
                             latencyMs = latency,
-                            activeWorkspace = "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE",
+                            activeWorkspace = "github-authorized-workspace",
                             lastSyncTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
                             processRunning = st in listOf("ONLINE", "BUSY"),
                             error = null
@@ -172,7 +172,7 @@ class AntigravityCloudClient private constructor(private val appContext: Context
                             executable = meta?.optString("executable", "/Users/revengecompany/.local/bin/agy") ?: "/Users/revengecompany/.local/bin/agy",
                             bridgeStatus = if (st == "BUSY") "BUSY (Vercel Pipeline)" else "ONLINE (Vercel Pipeline)",
                             latencyMs = latency,
-                            activeWorkspace = w.optString("active_workspace", "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE"),
+                            activeWorkspace = w.optString("active_workspace", "github-authorized-workspace"),
                             lastSyncTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
                             processRunning = st in listOf("ONLINE", "BUSY"),
                             error = null
@@ -227,7 +227,7 @@ class AntigravityCloudClient private constructor(private val appContext: Context
                                 else -> "ONLINE (Supabase Direct)"
                             },
                             latencyMs = latency,
-                            activeWorkspace = "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE",
+                            activeWorkspace = "github-authorized-workspace",
                             lastSyncTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
                             processRunning = st in listOf("ONLINE", "BUSY"),
                             error = null
@@ -246,7 +246,7 @@ class AntigravityCloudClient private constructor(private val appContext: Context
             executable = "",
             bridgeStatus = "OFFLINE",
             latencyMs = System.currentTimeMillis() - startTime,
-            activeWorkspace = "/Users/revengecompany/AndroidStudioProjects/ARC CLOUD/ALONE",
+            activeWorkspace = "github-authorized-workspace",
             lastSyncTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
             processRunning = false,
             error = "Bridge not reachable"

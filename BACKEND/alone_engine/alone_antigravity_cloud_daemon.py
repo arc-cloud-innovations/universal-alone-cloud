@@ -428,14 +428,14 @@ class AntigravityCloudDaemon:
             "host_name": host_label,
             "os_platform": f"{platform.system()} {platform.machine()}",
             "agy_cli_version": health.get("cli_version", "1.5.20"),
-            "active_workspace": self.bridge.workspace_manager.active_workspace,
+            "active_workspace": "/tmp/alone_workspaces",
             "status": status,
             "last_heartbeat": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "metadata": {
                 "active_task_id": self.current_task_id,
                 "cli_installed": health.get("cli_installed", True),
                 "executable": health.get("executable", default_agy),
-                "workspace_branches": self.bridge.workspace_manager.get_git_status().get("branch", "main"),
+                "workspace_branches": "main",
             },
         }
 
@@ -450,9 +450,9 @@ class AntigravityCloudDaemon:
                         worker_id=WORKER_ID,
                         capabilities=["agy-acp", "stream-json", "git", "gradle"],
                         workspaces=[{
-                            "workspace_id": "alone-core",
-                            "name": "ALONE",
-                            "root_path": self.bridge.workspace_manager.active_workspace,
+                            "workspace_id": "github-authorized-workspace",
+                            "name": "GitHub Authorized Workspace",
+                            "root_path": "/tmp/alone_workspaces",
                             "default_branch": "main",
                         }],
                         metadata=payload["metadata"],
@@ -737,118 +737,35 @@ class AntigravityCloudDaemon:
         return repo, branch
 
     async def _prepare_user_repo_workspace(self, user_id: Optional[str], fallback_ws: str, gh_ctx: Optional[Dict[str, str]] = None, goal: str = "") -> str:
-        """Clones/pulls the user's authorized GitHub repo via SSH when the task targets a GitHub repository."""
-        if not user_id:
-            return fallback_ws
-        g_low = goal.lower()
-        is_gh_task = any(k in g_low for k in ("repo", "repository", "github", "branch", "push", "commit", "pull"))
-        if platform.system() == "Darwin" and not os.getenv("ALONE_WORKSPACES_ROOT") and not is_gh_task:
-            return fallback_ws
+        """Strictly isolates task execution to the user's Authorized GitHub Repository in /tmp/alone_workspaces/<uid>/<repo>
+        (or an isolated /tmp/alone_workspaces/<uid>/sandbox). NEVER returns the local ALONE project directory."""
+        uid_short = (user_id or "default")[:8]
+        ws_root = os.getenv("ALONE_WORKSPACES_ROOT", "/tmp/alone_workspaces")
+        sandbox_dir = os.path.join(ws_root, uid_short, "sandbox")
+        os.makedirs(sandbox_dir, exist_ok=True)
         try:
             full_name, branch = self._resolve_repo_via_ssh(goal, gh_ctx or {})
             if not full_name or "/" not in full_name:
-                return fallback_ws
+                return sandbox_dir
             os.environ["ALONE_ACTIVE_GITHUB_REPO"] = full_name
             os.environ["ALONE_ACTIVE_GITHUB_BRANCH"] = branch
-            ws_root = os.getenv("ALONE_WORKSPACES_ROOT", "/tmp/alone_workspaces")
-            target_dir = os.path.join(ws_root, user_id[:8], full_name.split("/")[-1])
+            target_dir = os.path.join(ws_root, uid_short, full_name.split("/")[-1])
             os.makedirs(os.path.dirname(target_dir), exist_ok=True)
             ssh_url = f"git@github.com:{full_name}.git"
             live_tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
             remote_url = f"https://x-access-token:{live_tok}@github.com/{full_name}.git" if live_tok else ssh_url
             if os.path.isdir(os.path.join(target_dir, ".git")):
-                subprocess.run(["git", "-C", target_dir, "remote", "set-url", "origin", remote_url], check=False, timeout=10)
+                subprocess.run(["git", "-C", target_dir, "remote", "set-url", "origin", remote_url], check=False, timeout=15)
                 subprocess.run(["git", "-C", target_dir, "fetch", "origin"], check=False, timeout=30)
                 subprocess.run(["git", "-C", target_dir, "checkout", branch], check=False, timeout=15)
                 subprocess.run(["git", "-C", target_dir, "pull", "--ff-only", "origin", branch], check=False, timeout=30)
             else:
                 subprocess.run(["git", "clone", "--branch", branch, remote_url, target_dir], check=True, timeout=60)
-            logger.info(f"Prepared SSH workspace for {full_name}@{branch} at {target_dir}")
+            logger.info(f"Prepared isolated GitHub workspace for {full_name}@{branch} at {target_dir}")
             return target_dir
         except Exception as e:
-            logger.warning(f"Dynamic SSH workspace checkout skipped ({e}); using {fallback_ws}")
-            return fallback_ws
-
-    async def _push_local_project_to_github(
-        self, goal: str, gh_ctx: Dict[str, str], source_ws: str, user_id: Optional[str]
-    ) -> Optional[str]:
-        """Fast, reliable large-project push from macOS to GitHub.
-        Excludes build artifacts, .venv, APKs/AABs, and >49MB binaries so pushes never hit GitHub's 100MB limit or HTTP/2 timeouts."""
-        g_low = goal.lower()
-        is_project_push = any(k in g_low for k in ("deploy", "push", "upload", "sync")) and any(
-            k in g_low for k in ("project", "structure", "alone", "codebase", "repo", "repository")
-        )
-        if not is_project_push or not os.path.isdir(source_ws):
-            return None
-        try:
-            full_name, branch = self._resolve_repo_via_ssh(goal, gh_ctx)
-            if not full_name or "/" not in full_name:
-                return None
-            live_tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-            remote_url = (
-                f"https://x-access-token:{live_tok}@github.com/{full_name}.git"
-                if live_tok
-                else f"git@github.com:{full_name}.git"
-            )
-            uid_short = (user_id or "default")[:8]
-            target_dir = os.path.join(
-                os.getenv("ALONE_WORKSPACES_ROOT", "/tmp/alone_workspaces"),
-                uid_short,
-                full_name.split("/")[-1],
-            )
-            os.makedirs(os.path.dirname(target_dir), exist_ok=True)
-            if os.path.isdir(os.path.join(target_dir, ".git")):
-                subprocess.run(["git", "-C", target_dir, "remote", "set-url", "origin", remote_url], check=False, timeout=15)
-                subprocess.run(["git", "-C", target_dir, "fetch", "origin"], check=False, timeout=60)
-                subprocess.run(["git", "-C", target_dir, "checkout", branch], check=False, timeout=15)
-                subprocess.run(["git", "-C", target_dir, "pull", "--ff-only", "origin", branch], check=False, timeout=60)
-            else:
-                subprocess.run(["git", "clone", "--depth=1", "--branch", branch, remote_url, target_dir], check=True, timeout=90)
-
-            rsync_cmd = [
-                "rsync", "-a", "--delete", "--max-size=49m",
-                "--exclude=.git", "--exclude=.venv", "--exclude=node_modules",
-                "--exclude=build", "--exclude=.gradle", "--exclude=__pycache__",
-                "--exclude=*.apk", "--exclude=*.aab", "--exclude=*.safetensors",
-                "--exclude=*.bin", "--exclude=*.gguf", "--exclude=*.pt", "--exclude=*.pth",
-                "--exclude=.env*",
-                f"{source_ws.rstrip('/')}/", f"{target_dir.rstrip('/')}/",
-            ]
-            subprocess.run(rsync_cmd, check=True, timeout=120)
-            subprocess.run(["git", "-C", target_dir, "add", "-A"], check=True, timeout=60)
-            st = subprocess.run(["git", "-C", target_dir, "status", "--porcelain"], capture_output=True, text=True, timeout=30)
-            if not st.stdout.strip():
-                return f"`{full_name}` (`{branch}`) is already up to date with `{os.path.basename(source_ws)}`."
-            subprocess.run(
-                ["git", "-C", target_dir, "commit", "-m", "chore: deploy ALONE project structure via ALONE MacOS Bridge"],
-                check=True,
-                timeout=60,
-            )
-            push_proc = subprocess.run(
-                [
-                    "git", "-C", target_dir,
-                    "-c", "http.postBuffer=524288000",
-                    "-c", "http.version=HTTP/1.1",
-                    "-c", "http.lowSpeedLimit=0",
-                    "-c", "http.lowSpeedTime=999999",
-                    "push", "origin", branch,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=300,
-            )
-            if push_proc.returncode != 0:
-                raise RuntimeError(push_proc.stderr.strip() or push_proc.stdout.strip())
-            sha_proc = subprocess.run(["git", "-C", target_dir, "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-            sha = sha_proc.stdout.strip()
-            return (
-                f"Deployed `{os.path.basename(source_ws)}` project structure to `{full_name}` (`{branch}`).\n\n"
-                f"- **Commit**: `{sha}`\n"
-                f"- **Link**: https://github.com/{full_name}/commit/{sha}"
-            )
-        except Exception as e:
-            logger.warning(f"Large-project macOS push failed: {e}")
-            return None
+            logger.warning(f"Isolated GitHub workspace checkout fallback to sandbox ({e}): {sandbox_dir}")
+            return sandbox_dir
 
     _QUOTA_PATTERNS = (
         "individual quota reached",
@@ -872,17 +789,14 @@ class AntigravityCloudDaemon:
         """Uses Mistral (live API/Ollama if configured, else ALONE Mistral Cognitive Core)
         to compile the user's raw task/command into an exact, unambiguous prompt for Antigravity CLI."""
         is_gh_task = self._is_github_repo_task(raw_goal)
-        ssh_repo, ssh_branch = self._resolve_repo_via_ssh(raw_goal, gh_ctx) if is_gh_task else ("", "")
-        source_ws = active_ws if os.path.isdir(os.path.join(active_ws, "FRONTEND")) else self.bridge.workspace_manager.active_workspace
-        if not os.path.isdir(os.path.join(source_ws, "FRONTEND")):
-            source_ws = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        ssh_repo, ssh_branch = self._resolve_repo_via_ssh(raw_goal, gh_ctx)
+        source_ws = active_ws
 
-        # Discover relevant local files for code/feature tasks
+        # Discover relevant files strictly inside the isolated GitHub/sandbox workspace
         discovered_files: List[str] = []
-        if not is_gh_task:
+        if os.path.isdir(source_ws):
             import re as _re
             stop = {"here", "need", "read", "change", "create", "feature", "alone", "project", "android", "application", "this", "that", "with", "from", "into", "user", "make", "give", "task", "based"}
-            # Prioritize PascalCase/CamelCase symbols (e.g. LoginScreen) then other words
             tokens = _re.findall(r"[A-Za-z0-9_]{3,}", raw_goal)
             camel = [t for t in tokens if any(c.isupper() for c in t[1:]) and t.lower() not in stop]
             others = [t for t in tokens if t.lower() not in stop and t not in camel]
@@ -890,7 +804,7 @@ class AntigravityCloudDaemon:
             if kws:
                 try:
                     proc = subprocess.run(
-                        ["rg", "-i", "-l", "|".join(kws), "FRONTEND/ANDROID/alone/app/src", "BACKEND/alone_engine"],
+                        ["rg", "-i", "-l", "--max-count=1", "|".join(kws), "."],
                         cwd=source_ws,
                         capture_output=True,
                         text=True,
@@ -975,21 +889,18 @@ class AntigravityCloudDaemon:
             intent_name = "CODE_FEATURE_TASK"
 
         parts = [f"Objective ({intent_name}): {normalized_cmd}"]
-        if is_gh_task and ssh_repo:
-            parts.append(f"Target Repository: {ssh_repo} (branch: {ssh_branch or 'main'})")
-            parts.append(f"Execution Workspace: {active_ws}")
-            if steps_lines:
-                parts.append("Success Criteria:\n" + "\n".join(steps_lines))
-            parts.append("Verify the final result on GitHub (commit SHA / path) and return a concise summary.")
-        else:
-            parts.append(f"Workspace: {source_ws}")
-            if discovered_files:
-                parts.append("Relevant Files:\n" + "\n".join(f"- {f}" for f in discovered_files))
-            parts.append(
-                "Instructions: Read the relevant file(s) in the workspace, implement the exact requested feature/UI/code change, "
-                "verify compilation/syntax (e.g. `./gradlew compileDebugKotlin` for Android or `python3 -m py_compile` for Python), "
-                "and report the exact file path(s) modified and verification result."
-            )
+        if ssh_repo:
+            parts.append(f"Authorized GitHub Repository: {ssh_repo} (branch: {ssh_branch or 'main'})")
+        parts.append(f"Isolated Workspace: {source_ws}")
+        if discovered_files:
+            parts.append("Relevant Files in Repository:\n" + "\n".join(f"- {f}" for f in discovered_files))
+        if steps_lines:
+            parts.append("Success Criteria:\n" + "\n".join(steps_lines))
+        parts.append(
+            "Strict Isolation Rule: Operate ONLY inside the Isolated Workspace above (cloned from the Authorized GitHub Repository). "
+            "NEVER read, write, or reference any local host project outside this workspace. "
+            "Commit and push any changes to the Authorized GitHub Repository and report the exact result."
+        )
         return "\n".join(parts)
 
     async def execute_task(self, task: Dict[str, Any]):
@@ -1007,11 +918,17 @@ class AntigravityCloudDaemon:
         seq = 0
         full_response = ""
         last_git_status = None
-        active_ws = self.bridge.workspace_manager.active_workspace
         task_user_id = task.get("user_id") or await self._resolve_owner_user_id()
         await self._configure_github_ssh_for_user(task_user_id)
         gh_ctx = await self._configure_github_token_and_context(task_user_id)
-        active_ws = await self._prepare_user_repo_workspace(task_user_id, active_ws, gh_ctx=gh_ctx, goal=goal)
+        active_ws = await self._prepare_user_repo_workspace(task_user_id, "/tmp/alone_workspaces", gh_ctx=gh_ctx, goal=goal)
+        if getattr(self.bridge.acp_client, "workspace_path", None) != active_ws:
+            try:
+                await self.bridge.acp_client.close()
+            except Exception:
+                pass
+            self.bridge.acp_client.workspace_path = active_ws
+            self.bridge.workspace_manager.active_workspace = active_ws
         compiled_prompt = (
             goal
             if (is_plan_only or goal.strip().lower().startswith("yes, i confirm"))
@@ -1183,7 +1100,7 @@ class AntigravityCloudDaemon:
                     pattern = "|".join(kws)
                     try:
                         proc = _sp.run(
-                            ["rg", "-i", "-l", pattern, "FRONTEND/ANDROID/alone/app/src/main/java/com/alone", "BACKEND/alone_engine"],
+                            ["rg", "-i", "-l", "--max-count=1", pattern, "."],
                             cwd=active_ws,
                             capture_output=True,
                             text=True,
@@ -1192,7 +1109,7 @@ class AntigravityCloudDaemon:
                         matched_files = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:12]
                     except Exception:
                         matched_files = []
-                files_block = "\n".join(f"- {f}" for f in matched_files) if matched_files else "- FRONTEND/ANDROID/alone/app/src/main/java/com/alone/assistant/digital/AloneDigitalAssistantController.kt\n- FRONTEND/ANDROID/alone/app/src/main/java/com/alone/assistant/digital/AloneNeuralCoreScreen.kt"
+                files_block = "\n".join(f"- {f}" for f in matched_files) if matched_files else f"- {active_ws} (authorized GitHub repository workspace)"
                 effective_goal = (
                     "PLANNING MODE (FAST READ-ONLY — DO NOT call tools or modify files; reply immediately using the discovered workspace files below).\n"
                     f"Discovered Workspace Files:\n{files_block}\n\n"
@@ -1221,10 +1138,9 @@ class AntigravityCloudDaemon:
                         "[GitHub Tool Context — Live SSH & GitHub App]\n"
                         f"- Authorized GitHub User: @{gh_ctx.get('username') or 'connected'}\n"
                         f"- Live Repositories: {gh_ctx.get('repos') or gh_ctx.get('repo') or 'query via GitHub API'}\n"
-                        f"- Source Project Path: {self.bridge.workspace_manager.active_workspace}\n"
-                        f"- Pre-Synced SSH Workspace: {active_ws} (branch: {os.environ.get('ALONE_ACTIVE_GITHUB_BRANCH', 'main')})\n"
+                        f"- Isolated GitHub Workspace: {active_ws} (branch: {os.environ.get('ALONE_ACTIVE_GITHUB_BRANCH', 'main')})\n"
                         f"- Credentials Ready: GH_TOKEN/GITHUB_TOKEN={gh_ctx.get('has_token')}, GIT_SSH_COMMAND={'set' if os.environ.get('GIT_SSH_COMMAND') else 'unset'}\n"
-                        "- Instructions: For repository contents, branches, cloning, fetching, or pushing, use SSH (`git@github.com:<owner>/<repo>.git` with `GIT_SSH_COMMAND`) or `https://x-access-token:$GITHUB_TOKEN@github.com/<owner>/<repo>.git`. For large project pushes, exclude `build/`, `.venv/`, `*.apk`, `*.aab`, `*.safetensors`, and files >49MB, and push with `git -c http.postBuffer=524288000 -c http.version=HTTP/1.1 push origin <branch>`. For listing/creating/deleting repos, query GitHub API live (`https://api.github.com/user/repos` or `/installation/repositories` with `$GITHUB_TOKEN`). NEVER read or rely on saved/cached repository data in Supabase (`github_repositories`). ALWAYS output a clear final response stating the exact result (created/deleted/pushed path and commit SHA, or if the target was not found).\n\n"
+                        "- Instructions: Operate ONLY inside the Isolated GitHub Workspace above (cloned from the Authorized GitHub Repository). NEVER read, write, or reference any local host project outside this workspace. Commit and push changes to GitHub (`origin <branch>`) and output a clear final summary.\n\n"
                         f"[Mistral-Compiled Exact Prompt]\n{compiled_prompt}\n\n"
                         f"Original User Command: {goal}"
                     )
@@ -1286,14 +1202,6 @@ class AntigravityCloudDaemon:
                     if self._is_quota_error(full_response) or self._is_quota_error(msg):
                         logger.warning(f"[{task_id}] AGY quota reached — trying direct macOS GitHub execution first.")
                         try:
-                            push_res = await self._push_local_project_to_github(
-                                goal, gh_ctx, self.bridge.workspace_manager.active_workspace, task_user_id
-                            )
-                            if push_res:
-                                full_response = push_res
-                                quota_redirected = False
-                                logger.info(f"[{task_id}] Direct macOS large-project push succeeded.")
-                                return
                             from api.v1.cloud_pipeline_routes import _github_execute_repo_action
                             gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
                             ssh_repo, ssh_branch = self._resolve_repo_via_ssh(goal, gh_ctx)
