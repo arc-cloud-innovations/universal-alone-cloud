@@ -332,8 +332,8 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
 
     owner = repo.split("/")[0] if "/" in repo else "arc-cloud-innovations"
     goal_repo_m = (
-        _re.search(r"(?:in|into|to|from|of|inside(?:\s+of)?)\s+(?:the\s+)?([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)\b", goal, _re.IGNORECASE)
-        or _re.search(r"(?:in|into|to|from|of|inside(?:\s+of)?)\s+(?:the\s+)?([A-Za-z0-9_.\-]+)\s+(?:github\s+)?(?:repo|repository)\b", goal, _re.IGNORECASE)
+        _re.search(r"(?:in|into|to|from|of|inside(?:\s+of)?)\s+(?:the\s+)?(?:authorized\s+)?([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)\b", goal, _re.IGNORECASE)
+        or _re.search(r"(?:in|into|to|from|of|inside(?:\s+of)?)\s+(?:the\s+)?(?:authorized\s+)?([A-Za-z0-9_.\-]+)\s+(?:github\s+)?(?:repo|repository)\b", goal, _re.IGNORECASE)
     )
     if goal_repo_m:
         cand = goal_repo_m.group(1).strip().strip("/")
@@ -434,7 +434,7 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
                 err_msg = vis_r.json().get("message", vis_r.text[:200]) if vis_r.headers.get("content-type", "").startswith("application/json") else vis_r.text[:200]
                 return f"Failed to update `{repo}` visibility (`HTTP {vis_r.status_code}`): {err_msg}"
 
-            if any(w in g_lower for w in ("delete", "delate", "remove")) and "all" in g_lower and ("file" in g_lower or "folder" in g_lower):
+            if any(w in g_lower for w in ("delete", "delate", "remove")) and ("all" in g_lower or ("files" in g_lower and "folders" in g_lower)) and ("file" in g_lower or "folder" in g_lower):
                 ref_r = await client.get(f"https://api.github.com/repos/{repo}/git/ref/heads/{branch}", headers=headers)
                 if ref_r.status_code == 200:
                     base_sha = (ref_r.json().get("object") or {}).get("sha", "")
@@ -687,6 +687,29 @@ async def execute_task_in_cloud(
             "status": current_status,
             "delegated_to": "worker_mac_alone_host",
         }
+
+    # If the macOS Antigravity IDE worker heartbeated within the last 45s and force=False,
+    # let the macOS worker claim and execute the task inside Antigravity IDE instead of hijacking it.
+    if not force and current_status in ("PENDING", "CREATED"):
+        try:
+            conns = await sb.select("agent_connections", "connection_id=eq.conn_worker_mac_alone_host&limit=1")
+            if conns:
+                c = conns[0]
+                if str(c.get("connection_status") or "").upper() in ("ONLINE", "BUSY"):
+                    hb_raw = str(c.get("last_heartbeat_at") or "").strip()
+                    if hb_raw:
+                        from datetime import datetime, timezone
+                        hb_dt = datetime.fromisoformat(hb_raw.replace("Z", "+00:00"))
+                        age_s = (datetime.now(timezone.utc) - hb_dt).total_seconds()
+                        if age_s <= 45:
+                            return {
+                                "success": True,
+                                "task_id": task_id,
+                                "status": current_status,
+                                "delegated_to": "worker_mac_alone_host",
+                            }
+        except Exception:
+            pass
 
     try:
         user = verify_supabase_jwt(authorization)
