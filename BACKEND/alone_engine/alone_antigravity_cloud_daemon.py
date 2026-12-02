@@ -886,7 +886,7 @@ class AntigravityCloudDaemon:
             tokens = _re.findall(r"[A-Za-z0-9_]{3,}", raw_goal)
             camel = [t for t in tokens if any(c.isupper() for c in t[1:]) and t.lower() not in stop]
             others = [t for t in tokens if t.lower() not in stop and t not in camel]
-            kws = (camel + others)[:4]
+            kws = camel[:4] if camel else others[:4]
             if kws:
                 try:
                     proc = subprocess.run(
