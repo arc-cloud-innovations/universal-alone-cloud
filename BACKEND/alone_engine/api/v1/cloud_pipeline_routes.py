@@ -350,8 +350,8 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
         or _re.search(r"(?:create|add|make)\s+(?:a\s+)?(?:new\s+)?(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:folder|directory|dir)\b", goal, _re.IGNORECASE)
     )
     create_file_m = (
-        _re.search(r"(?:create|add|make|touch)\s+(?:a\s+)?(?:new\s+)?(?:empty\s+)?file\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
-        or _re.search(r"(?:create|add|make|touch)\s+(?:a\s+)?(?:new\s+)?(?:the\s+)?([A-Za-z0-9_.\-/]+)\s+(?:empty\s+)?file\b", goal, _re.IGNORECASE)
+        _re.search(r"(?:create|add|make|touch)\s+(?:a\s+)?(?:new\s+)?(?:empty\s+)?file\s+(?:named\s+|called\s+)?[\"']?([A-Za-z0-9_.\-/ ]+?)[\"']?(?:\s+(?:in|into|to|inside)\b|$)", goal, _re.IGNORECASE)
+        or _re.search(r"(?:create|add|make|touch)\s+(?:a\s+)?(?:new\s+)?(?:the\s+)?[\"']?([A-Za-z0-9_.\-/]+(?:\s+[0-9]+)?)[\"']?\s+(?:empty\s+)?file\b", goal, _re.IGNORECASE)
     )
     delete_m = (
         _re.search(r"(?:delete|delate|remove|rm)\s+(?:the\s+)?(?:folder|directory|dir)\s+(?:named\s+|called\s+)?([A-Za-z0-9_.\-/]+)", goal, _re.IGNORECASE)
@@ -416,43 +416,52 @@ async def _github_execute_repo_action(goal: str, repo: str = "ShaikLalSaidulu/AL
                 return f"GitHub repository deletion failed for `{target_repo}` (`HTTP {dr.status_code}`): {err_msg}"
 
             if deploy_m:
-                target_name = deploy_m.group(1).strip().strip("/")
-                owner = repo.split("/")[0] if "/" in repo else "arc-cloud-innovations"
-                target_repo = target_name if "/" in target_name else f"{owner}/{target_name}"
-                ref_r = await client.get(f"https://api.github.com/repos/{target_repo}/git/ref/heads/{branch}", headers=headers)
+                return (
+                    f"Cannot push local macOS files to `{repo}` from Cloud/Isolated mode. "
+                    "Push the project from your local development IDE first, then ALONE Assistant and Cloud Automation can create, edit, and delete files inside the GitHub repository."
+                )
+
+            if any(w in g_lower for w in ("private", "public")) and any(w in g_lower for w in ("change", "make", "set", "switch", "convert", "turn")):
+                want_private = "into private" in g_lower or "to private" in g_lower or "make it private" in g_lower or ("private" in g_lower and "to public" not in g_lower and "into public" not in g_lower)
+                vis_r = await client.patch(
+                    f"https://api.github.com/repos/{repo}",
+                    headers=headers,
+                    json={"private": want_private},
+                )
+                if vis_r.status_code in (200, 201):
+                    vis_label = "Private" if vis_r.json().get("private", want_private) else "Public"
+                    return f"Updated repository `{repo}` visibility to **{vis_label}**."
+                err_msg = vis_r.json().get("message", vis_r.text[:200]) if vis_r.headers.get("content-type", "").startswith("application/json") else vis_r.text[:200]
+                return f"Failed to update `{repo}` visibility (`HTTP {vis_r.status_code}`): {err_msg}"
+
+            if any(w in g_lower for w in ("delete", "delate", "remove")) and "all" in g_lower and ("file" in g_lower or "folder" in g_lower):
+                ref_r = await client.get(f"https://api.github.com/repos/{repo}/git/ref/heads/{branch}", headers=headers)
                 if ref_r.status_code == 200:
                     base_sha = (ref_r.json().get("object") or {}).get("sha", "")
-                    commit_r = await client.get(f"https://api.github.com/repos/{target_repo}/git/commits/{base_sha}", headers=headers)
-                    base_tree_sha = (commit_r.json().get("tree") or {}).get("sha", "") if commit_r.status_code == 200 else ""
-                    if base_sha and base_tree_sha:
-                        tree_r = await client.post(
-                            f"https://api.github.com/repos/{target_repo}/git/trees",
+                    if base_sha:
+                        empty_tree_r = await client.post(
+                            f"https://api.github.com/repos/{repo}/git/trees",
                             headers=headers,
-                            json={
-                                "base_tree": base_tree_sha,
-                                "tree": [
-                                    {"path": ".alone/cloud_deploy.json", "mode": "100644", "type": "blob", "content": f'{{"deployed_by":"ALONE Cloud Automation","target":"{target_repo}","branch":"{branch}"}}'}
-                                ],
-                            },
+                            json={"tree": []},
                         )
-                        if tree_r.status_code in (200, 201):
-                            new_tree_sha = tree_r.json().get("sha", "")
+                        if empty_tree_r.status_code in (200, 201):
+                            new_tree_sha = empty_tree_r.json().get("sha", "")
                             new_commit_r = await client.post(
-                                f"https://api.github.com/repos/{target_repo}/git/commits",
+                                f"https://api.github.com/repos/{repo}/git/commits",
                                 headers=headers,
-                                json={"message": f"chore: deploy ALONE project structure via GitHub Git Data API", "tree": new_tree_sha, "parents": [base_sha]},
+                                json={"message": "chore: remove all files and folders via ALONE Cloud Automation", "tree": new_tree_sha, "parents": [base_sha]},
                             )
                             if new_commit_r.status_code in (200, 201):
                                 new_commit_sha = new_commit_r.json().get("sha", "")
                                 await client.patch(
-                                    f"https://api.github.com/repos/{target_repo}/git/refs/heads/{branch}",
+                                    f"https://api.github.com/repos/{repo}/git/refs/heads/{branch}",
                                     headers=headers,
                                     json={"sha": new_commit_sha},
                                 )
                                 return (
-                                    f"Deployed to `{target_repo}` (`{branch}`) via GitHub Git Data API.\n\n"
+                                    f"Deleted all files and folders from `{repo}` (`{branch}`) via ALONE Cloud Automation.\n\n"
                                     f"- **Commit**: `{new_commit_sha[:8]}`\n"
-                                    f"- **Link**: https://github.com/{target_repo}/commit/{new_commit_sha}"
+                                    f"- **Link**: https://github.com/{repo}/commit/{new_commit_sha}"
                                 )
 
             if create_branch_m:
