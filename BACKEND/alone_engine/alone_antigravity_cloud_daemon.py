@@ -779,6 +779,116 @@ class AntigravityCloudDaemon:
         t = text.lower()
         return any(p in t for p in self._QUOTA_PATTERNS)
 
+    async def _execute_via_antigravity_ide(
+        self, task_id: str, goal: str, effective_goal: str, seq_start: int, timeout_s: float = 420.0
+    ) -> tuple[str, int]:
+        """Dispatches the task directly to the running Antigravity IDE Language Server
+        (`product.v1.ConversationService/CreateConversation`) — without using `agy` CLI."""
+        ide_env_path = os.path.expanduser("~/.alone_ide_env.json")
+        if not os.path.isfile(ide_env_path):
+            raise RuntimeError("Antigravity IDE endpoint file (~/.alone_ide_env.json) not found.")
+        ide_cfg = json.loads(open(ide_env_path, encoding="utf-8").read())
+        ls_addr = str(ide_cfg.get("ANTIGRAVITY_LS_ADDRESS") or "").strip()
+        csrf = str(ide_cfg.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
+        proj_id = str(ide_cfg.get("ANTIGRAVITY_PROJECT_ID") or "").strip()
+        if not ls_addr or not csrf:
+            raise RuntimeError("Antigravity IDE address or CSRF token is missing.")
+
+        headers = {
+            "Content-Type": "application/json",
+            "Connect-Protocol-Version": "1",
+            "x-antigravity-csrf-token": csrf,
+        }
+        body: Dict[str, Any] = {
+            "title": f"ALONE: {goal[:60]}",
+            "model": os.getenv("ALONE_IDE_MODEL", "flash"),
+            "tags": ["alone-task"],
+            "prompt": [{"text": effective_goal}],
+        }
+        if proj_id:
+            body["projectId"] = proj_id
+
+        cr = await self.client.post(
+            f"http://{ls_addr}/product.v1.ConversationService/CreateConversation",
+            headers=headers,
+            json=body,
+            timeout=15.0,
+        )
+        if cr.status_code not in (200, 201):
+            raise RuntimeError(f"Antigravity IDE CreateConversation failed ({cr.status_code}): {cr.text[:200]}")
+
+        conv_obj = cr.json().get("conversation") or {}
+        ide_conv_id = str(conv_obj.get("id") or "").strip()
+        if not ide_conv_id:
+            raise RuntimeError("Antigravity IDE did not return a conversation id.")
+
+        seq = seq_start + 1
+        await self.record_event(
+            task_id=task_id,
+            seq=seq,
+            event_type="SESSION_READY",
+            message=f"Dispatched directly to Antigravity IDE conversation {ide_conv_id[:8]}",
+            data={"ide_conversation_id": ide_conv_id, "sequence_number": seq},
+        )
+
+        transcript_path = os.path.expanduser(
+            f"~/.gemini/antigravity/brain/{ide_conv_id}/.system_generated/logs/transcript.jsonl"
+        )
+        seen_lines = 0
+        final_text = ""
+        deadline = time.time() + timeout_s
+
+        while time.time() < deadline:
+            await asyncio.sleep(2.0)
+            if os.path.isfile(transcript_path):
+                try:
+                    with open(transcript_path, "r", encoding="utf-8", errors="ignore") as tf:
+                        lines = tf.readlines()
+                    if len(lines) > seen_lines:
+                        for ln in lines[seen_lines:]:
+                            ln = ln.strip()
+                            if not ln:
+                                continue
+                            try:
+                                entry = json.loads(ln)
+                                role = str(entry.get("role") or entry.get("kind") or "").lower()
+                                content = str(entry.get("text") or entry.get("content") or entry.get("summary") or "").strip()
+                                if content and role in ("assistant", "model", "tool", "status"):
+                                    seq += 1
+                                    ev_t = "AGENT_RESPONSE" if role in ("assistant", "model") else "STEP_UPDATE"
+                                    if role in ("assistant", "model"):
+                                        final_text = content
+                                    await self.record_event(
+                                        task_id=task_id,
+                                        seq=seq,
+                                        event_type=ev_t,
+                                        message=content[:1500],
+                                        data={"sequence_number": seq},
+                                    )
+                            except Exception:
+                                pass
+                        seen_lines = len(lines)
+                except Exception:
+                    pass
+
+            gr = await self.client.post(
+                f"http://{ls_addr}/product.v1.ConversationService/GetConversation",
+                headers=headers,
+                json={"conversationId": ide_conv_id},
+                timeout=10.0,
+            )
+            if gr.status_code == 200:
+                st = (gr.json().get("conversation") or gr.json()).get("state") or {}
+                run_state = str(st.get("runState") or "")
+                if run_state == "RUN_STATE_IDLE" and seen_lines > 0:
+                    if not final_text:
+                        final_text = str(st.get("summary") or "Completed in Antigravity IDE.").strip()
+                    return final_text, seq
+                if run_state == "RUN_STATE_CANCELLING":
+                    raise RuntimeError("Antigravity IDE task was cancelled.")
+
+        raise TimeoutError(f"Antigravity IDE execution timed out after {int(timeout_s)}s")
+
     def _is_github_repo_task(self, goal: str) -> bool:
         g = goal.lower()
         return any(k in g for k in ("github", "repository", "repo", "universal-alone-cloud", "arc-cloud"))
@@ -1088,8 +1198,6 @@ class AntigravityCloudDaemon:
             except Exception as chk_err:
                 logger.debug(f"Checkpoint save note: {chk_err}")
 
-            use_acp = os.getenv("ALONE_USE_ACP", "1") == "1"
-            active_ide_conv = self.transcript_watcher.conversation_id
             if is_plan_only:
                 import re as _re, subprocess as _sp
                 stop_words = {"here", "update", "the", "alone", "digital", "assistant", "have", "feature", "need", "same", "make", "plan", "how", "can", "possible", "this", "than", "implement", "with", "from", "that", "what", "when", "into", "your", "for", "and", "but", "not", "text"}
@@ -1147,124 +1255,43 @@ class AntigravityCloudDaemon:
                     effective_goal = (
                         f"{approval_note}[Mistral-Compiled Exact Prompt]\n{compiled_prompt}\n\nOriginal User Command: {goal}"
                     )
-            stream_gen = (
-                self.bridge.execute_acp_conversation_stream(
-                    task_id=task_id,
-                    conversation_id=conv_id,
-                    goal=effective_goal,
-                    project_id=project_id,
-                    resume_session_id=None,
-                )
-                if use_acp
-                else self.bridge.execute_task_stream(
-                    task_id=task_id,
-                    goal=effective_goal,
-                    project_id=project_id,
-                )
-            )
             quota_redirected = False
-
-            async def _consume_stream() -> None:
-                nonlocal seq, full_response, last_git_status, quota_redirected
-                async for ev in stream_gen:
-                    seq += 1
-                    ev_name = ev.get("event", "automation.task.progress")
-                    data = ev.get("data", {})
-
-                    if ev_name == "automation.task.completed":
-                        last_git_status = ev.get("git_status")
-
-                    if isinstance(data, dict):
-                        ev_type = data.get("event_type", "STEP_UPDATE")
-                        if ev_type == "ASSISTANT_CHUNK" and data.get("text_delta"):
-                            full_response += data["text_delta"]
-                            msg = full_response[-1500:]
-                            ev_type = "AGENT_RESPONSE"
-                        elif ev_type == "THOUGHT_CHUNK":
-                            ev_type = "THOUGHT"
-                            msg = str(data.get("text_delta", ""))[:300]
-                        elif data.get("text_delta") and ev_type != "THOUGHT":
-                            full_response += data["text_delta"]
-                            msg = data["text_delta"]
-                        elif data.get("response"):
-                            full_response = data["response"]
-                            msg = full_response
-                        elif ev_type == "TOOL_CALL":
-                            msg = data.get("title", "Executing tool")
-                        else:
-                            msg = data.get("title") or data.get("stop_reason") or ev_name
-                    else:
-                        ev_type = "PROGRESS"
-                        msg = str(data)
-
-                    # ── AGY quota hit: execute GitHub directly on macOS first, else route to Vercel Cloud ──
-                    if self._is_quota_error(full_response) or self._is_quota_error(msg):
-                        logger.warning(f"[{task_id}] AGY quota reached — trying direct macOS GitHub execution first.")
-                        try:
-                            from api.v1.cloud_pipeline_routes import _github_execute_repo_action
-                            gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
-                            ssh_repo, ssh_branch = self._resolve_repo_via_ssh(goal, gh_ctx)
-                            gh_res = await _github_execute_repo_action(
-                                goal,
-                                repo=ssh_repo or "arc-cloud-innovations/universal-alone-cloud",
-                                branch=ssh_branch or "main",
-                                token=gh_tok,
-                            )
-                            if gh_res:
-                                full_response = gh_res
-                                quota_redirected = False
-                                logger.info(f"[{task_id}] Direct macOS GitHub execution succeeded.")
-                                return
-                        except Exception as gh_err:
-                            logger.warning(f"[{task_id}] Direct macOS GitHub fallback failed: {gh_err}")
-
-                        quota_redirected = True
-                        try:
-                            await self.client.patch(
-                                f"{self.supabase_url}/rest/v1/automation_tasks?task_id=eq.{task_id}",
-                                headers=self.headers,
-                                json={"assigned_worker_id": "worker_vercel_cloud", "updated_at_ms": int(time.time() * 1000)},
-                            )
-                        except Exception:
-                            pass
-                        await self.record_event(
-                            task_id=task_id,
-                            seq=seq,
-                            event_type="QUOTA_REDIRECT",
-                            message="AGY individual quota reached — routing to ALONE Cloud Execution (Vercel + GitHub).",
-                            data={"sequence_number": seq, "redirect": "cloud"},
-                        )
-                        try:
-                            await self._post_vercel_worker(
-                                f"/v1/cloud/tasks/{task_id}/execute-cloud",
-                                {"task_id": task_id, "goal": goal, "user_id": task_user_id or "", "force": True},
-                            )
-                        except Exception as redir_err:
-                            logger.error(f"Cloud redirect failed: {redir_err}")
-                        return  # stop consuming agy stream
-
-                    event_data = data if isinstance(data, dict) else {"raw": str(data)}
-                    event_data["sequence_number"] = seq
-
-                    await self.record_event(
-                        task_id=task_id,
-                        seq=seq,
-                        event_type=ev_type,
-                        message=msg,
-                        data=event_data,
-                    )
-
             stream_timeout = 120.0 if is_plan_only else 420.0
             try:
-                await asyncio.wait_for(_consume_stream(), timeout=stream_timeout)
-            except (asyncio.TimeoutError, TimeoutError):
-                logger.warning(f"Task [{task_id}] timed out after {stream_timeout}s (is_plan_only={is_plan_only}); resetting ACP subprocess.")
+                full_response, seq = await self._execute_via_antigravity_ide(
+                    task_id=task_id,
+                    goal=goal,
+                    effective_goal=effective_goal,
+                    seq_start=seq,
+                    timeout_s=stream_timeout,
+                )
+            except Exception as ide_err:
+                logger.warning(f"[{task_id}] Antigravity IDE execution unavailable ({ide_err}); trying GitHub/Cloud fallback.")
                 try:
-                    await self.bridge.acp_client.close()
-                except Exception:
-                    pass
-                if not full_response.strip():
-                    raise TimeoutError(f"Execution timed out after {int(stream_timeout)}s")
+                    from api.v1.cloud_pipeline_routes import _github_execute_repo_action
+                    gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+                    ssh_repo, ssh_branch = self._resolve_repo_via_ssh(goal, gh_ctx)
+                    gh_res = await _github_execute_repo_action(
+                        goal,
+                        repo=ssh_repo or "arc-cloud-innovations/universal-alone-cloud",
+                        branch=ssh_branch or "main",
+                        token=gh_tok,
+                    )
+                    if gh_res:
+                        full_response = gh_res
+                    else:
+                        quota_redirected = True
+                        await self.client.patch(
+                            f"{self.supabase_url}/rest/v1/automation_tasks?task_id=eq.{task_id}",
+                            headers=self.headers,
+                            json={"assigned_worker_id": "worker_vercel_cloud", "updated_at_ms": int(time.time() * 1000)},
+                        )
+                        await self._post_vercel_worker(
+                            f"/v1/cloud/tasks/{task_id}/execute-cloud",
+                            {"task_id": task_id, "goal": goal, "user_id": task_user_id or "", "force": True},
+                        )
+                except Exception as fb_err:
+                    raise RuntimeError(f"Antigravity IDE unavailable ({ide_err}) and cloud fallback failed ({fb_err})")
 
                 if seq % 10 == 0:
                     await self._post_vercel_worker(
