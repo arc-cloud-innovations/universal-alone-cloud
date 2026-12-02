@@ -862,27 +862,102 @@ class AntigravityCloudDaemon:
         t = text.lower()
         return any(p in t for p in self._QUOTA_PATTERNS)
 
+    def _is_github_repo_task(self, goal: str) -> bool:
+        g_low = goal.lower()
+        return any(
+            k in g_low
+            for k in (
+                "github", "repo", "repository", "branch", "push", "pull request",
+                "issue", "universal-alone-cloud", "arc-cloud", "deploy",
+            )
+        )
+
+    def _discover_workspace_files_for_prompt(self, raw_goal: str, workspace: str) -> List[str]:
+        """Finds exact matching files in the local ALONE workspace for code/feature tasks."""
+        import re as _re, subprocess as _sp
+        stop_words = {
+            "here", "need", "change", "update", "create", "feature", "read", "make",
+            "alone", "project", "android", "application", "app", "file", "code",
+            "with", "from", "that", "this", "into", "the", "user", "based", "task",
+        }
+        tokens = _re.findall(r"[A-Za-z0-9_]{3,}", raw_goal)
+        # Split CamelCase tokens (e.g. LoginScreen -> Login, Screen) as extra search terms
+        expanded: List[str] = []
+        for t in tokens:
+            if t.lower() not in stop_words:
+                expanded.append(t)
+                parts = _re.findall(r"[A-Z][a-z0-9]+", t)
+                for p in parts:
+                    if len(p) >= 3 and p.lower() not in stop_words and p.lower() != "screen":
+                        expanded.append(p)
+        kws = list(dict.fromkeys(expanded))[:6]
+        if not kws or not os.path.isdir(workspace):
+            return []
+
+        matches: List[str] = []
+        search_roots = [
+            os.path.join(workspace, "FRONTEND/ANDROID/alone/app/src/main"),
+            os.path.join(workspace, "BACKEND/alone_engine"),
+        ]
+        # 1. Filename match first
+        for root in search_roots:
+            if not os.path.isdir(root):
+                continue
+            for dirpath, _, filenames in os.walk(root):
+                if "/build/" in dirpath or "/.venv/" in dirpath or "/__pycache__/" in dirpath:
+                    continue
+                for fn in filenames:
+                    fn_low = fn.lower()
+                    if any(k.lower() in fn_low for k in kws):
+                        matches.append(os.path.relpath(os.path.join(dirpath, fn), workspace))
+                        if len(matches) >= 8:
+                            return matches
+        # 2. Content grep fallback via rg
+        if len(matches) < 4:
+            try:
+                pattern = "|".join(_re.escape(k) for k in kws[:4])
+                proc = _sp.run(
+                    ["rg", "-i", "-l", pattern, "FRONTEND/ANDROID/alone/app/src/main", "BACKEND/alone_engine"],
+                    cwd=workspace,
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                )
+                for ln in proc.stdout.splitlines():
+                    p = ln.strip()
+                    if p and p not in matches:
+                        matches.append(p)
+                        if len(matches) >= 8:
+                            break
+            except Exception:
+                pass
+        return matches
+
     async def _compile_exact_prompt_with_mistral(
         self, raw_goal: str, gh_ctx: Dict[str, str], active_ws: str
     ) -> str:
         """Uses Mistral (live API/Ollama if configured, else ALONE Mistral Cognitive Core)
         to compile the user's raw task/command into an exact, unambiguous prompt for Antigravity CLI."""
-        ssh_repo, ssh_branch = self._resolve_repo_via_ssh(raw_goal, gh_ctx)
         source_ws = self.bridge.workspace_manager.active_workspace
+        is_gh_task = self._is_github_repo_task(raw_goal)
+        ssh_repo, ssh_branch = self._resolve_repo_via_ssh(raw_goal, gh_ctx) if is_gh_task else ("", "")
+        discovered_files = [] if is_gh_task else self._discover_workspace_files_for_prompt(raw_goal, source_ws)
 
         # 1. Optional live Mistral LLM (API or local Ollama) if available
         mistral_api_key = os.getenv("MISTRAL_API_KEY", "").strip()
         system_inst = (
             "You are ALONE's Mistral Prompt Compiler. Rewrite the user's raw voice/chat command into ONE exact, "
             "crystal-clear, actionable prompt for Antigravity CLI (`agy`). Fix any spelling/grammar typos without "
-            "changing file, folder, or repository names. Include the exact target repository, branch, workspace path, "
-            "and required git/verification steps. Output ONLY the exact compiled prompt text."
+            "changing file, screen, or repository names. If it is a code/feature task in ALONE, reference the "
+            "discovered workspace files and require reading, editing, and compile verification. If it is a GitHub task, "
+            "include the target repository, branch, and git verification. Output ONLY the exact compiled prompt text."
         )
         user_msg = (
             f"Raw User Command: {raw_goal}\n"
+            f"Task Kind: {'GITHUB_TASK' if is_gh_task else 'CODE_FEATURE_TASK'}\n"
             f"Target GitHub Repo: {ssh_repo or 'none'} (branch: {ssh_branch or 'main'})\n"
-            f"Working Directory: {active_ws}\n"
-            f"Source Project Path: {source_ws}"
+            f"Source Project Path: {source_ws}\n"
+            f"Discovered Files: {', '.join(discovered_files) if discovered_files else 'search workspace'}"
         )
         if mistral_api_key:
             try:
@@ -893,7 +968,7 @@ class AntigravityCloudDaemon:
                         "model": os.getenv("MISTRAL_MODEL", "mistral-small-latest"),
                         "messages": [{"role": "system", "content": system_inst}, {"role": "user", "content": user_msg}],
                         "temperature": 0.1,
-                        "max_tokens": 350,
+                        "max_tokens": 400,
                     },
                     timeout=6.0,
                 )
@@ -923,15 +998,15 @@ class AntigravityCloudDaemon:
             except Exception:
                 pass
 
-        # 2. Deterministic ALONE Mistral Cognitive Core compiler (always succeeds in <2ms)
-        intent_name = "GENERAL_TASK"
-        subject = raw_goal.strip()
+        # 2. Deterministic ALONE Mistral Cognitive Core compiler (always succeeds in <10ms)
+        intent_name = "GITHUB_TASK" if is_gh_task else "CODE_FEATURE_TASK"
         steps_lines: List[str] = []
         try:
             from integrations.mistral.cognitive_core.universal_understanding import UniversalUnderstandingEngine
             ig = UniversalUnderstandingEngine.parse(raw_goal)
-            intent_name = getattr(ig.primary_intent, "value", str(ig.primary_intent))
-            subject = ig.subject or subject
+            parsed_intent = getattr(ig.primary_intent, "value", str(ig.primary_intent))
+            if is_gh_task or parsed_intent not in ("KNOWLEDGE_QUERY", "GENERAL_QUERY"):
+                intent_name = parsed_intent
             if ig.success_conditions:
                 steps_lines = [f"- {c}" for c in ig.success_conditions]
         except Exception:
@@ -941,14 +1016,33 @@ class AntigravityCloudDaemon:
         for typo, fix in (("delate", "delete"), ("in side of", "inside"), ("in to", "into"), ("total ALONE", "the entire ALONE")):
             normalized_cmd = normalized_cmd.replace(typo, fix).replace(typo.capitalize(), fix)
 
-        parts = [f"Objective ({intent_name}): {normalized_cmd}"]
-        if ssh_repo:
-            parts.append(f"Target Repository: {ssh_repo} (branch: {ssh_branch or 'main'})")
-            parts.append(f"Execution Workspace: {active_ws}")
-        if steps_lines:
-            parts.append("Success Criteria:\n" + "\n".join(steps_lines))
-        parts.append("Verify the final result on GitHub (commit SHA / path) and return a concise summary.")
-        return "\n".join(parts)
+        if is_gh_task:
+            parts = [f"Objective ({intent_name}): {normalized_cmd}"]
+            if ssh_repo:
+                parts.append(f"Target Repository: {ssh_repo} (branch: {ssh_branch or 'main'})")
+                parts.append(f"Execution Workspace: {active_ws}")
+            if steps_lines:
+                parts.append("Success Criteria:\n" + "\n".join(steps_lines))
+            parts.append("Verify the final result on GitHub (commit SHA / path) and return a concise summary.")
+            return "\n".join(parts)
+
+        # Local ALONE Code / Feature Task prompt
+        files_block = "\n".join(f"- {f}" for f in discovered_files) if discovered_files else "- Search FRONTEND/ANDROID/alone/app/src/main or BACKEND/alone_engine for the matching file."
+        verify_hint = (
+            "./gradlew compileDebugKotlin --no-daemon (in FRONTEND/ANDROID/alone)"
+            if any(k in raw_goal.lower() for k in ("android", "screen", "kotlin", "ui", "background", "color", "button", "activity"))
+            else "python3 -m py_compile (for Python) or ./gradlew compileDebugKotlin (for Android)"
+        )
+        return (
+            f"Objective (CODE_FEATURE_TASK): {normalized_cmd}\n"
+            f"Target Workspace: {source_ws}\n"
+            f"Discovered Candidate Files:\n{files_block}\n"
+            "Execution Instructions:\n"
+            "1. Read the relevant file(s) in the Target Workspace (if an exact name differs, locate the active file first).\n"
+            "2. Implement the requested feature / UI / code change cleanly.\n"
+            f"3. Verify compilation/syntax: {verify_hint}.\n"
+            "4. Output a concise summary listing the exact modified file paths and verification result."
+        )
 
     async def execute_task(self, task: Dict[str, Any]):
         """Executes a claimed task against Antigravity CLI and streams to Supabase."""
@@ -1017,7 +1111,8 @@ class AntigravityCloudDaemon:
                 policy_rule = "USER_CONFIRMATION"
 
             if requires_apr:
-                apr_repo, apr_branch = self._resolve_repo_via_ssh(goal, gh_ctx)
+                is_gh_task = self._is_github_repo_task(goal)
+                apr_repo, apr_branch = self._resolve_repo_via_ssh(goal, gh_ctx) if is_gh_task else ("", "")
                 apr_desc = (
                     f"Verify & approve Antigravity prompt ({apr_repo} @ {apr_branch}):\n{compiled_prompt[:450]}"
                     if apr_repo
@@ -1169,7 +1264,7 @@ class AntigravityCloudDaemon:
                         "- Execute the requested action immediately using non-interactive tool calls (e.g. pass `--yes` to `gh repo delete`, or use `curl -X DELETE` / `git` / filesystem commands).\n"
                         "- NEVER pause, refuse, or ask the user to reply 'yes' or confirm again.\n\n"
                     )
-                if gh_ctx.get("repo") or gh_ctx.get("has_token") == "true" or os.environ.get("GIT_SSH_COMMAND"):
+                if self._is_github_repo_task(goal) and (gh_ctx.get("repo") or gh_ctx.get("has_token") == "true" or os.environ.get("GIT_SSH_COMMAND")):
                     effective_goal = (
                         f"{approval_note}"
                         "[GitHub Tool Context — Live SSH & GitHub App]\n"
