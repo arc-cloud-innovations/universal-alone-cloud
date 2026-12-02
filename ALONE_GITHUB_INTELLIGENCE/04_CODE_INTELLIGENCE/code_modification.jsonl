@@ -1,1 +1,0 @@
-{"style": "surgical_diff", "rule": "Never rewrite entire file; apply minimal hunk replacements"}

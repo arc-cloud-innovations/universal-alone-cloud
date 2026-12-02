@@ -1,2 +1,0 @@
-{"action": "merge_pr", "gated": true, "reason": "Modifies protected base branch"}
-{"action": "delete_file", "gated": true, "reason": "Destructive data operation"}

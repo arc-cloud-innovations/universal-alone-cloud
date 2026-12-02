@@ -1,1 +1,0 @@
-{"bug_type": "null_pointer_exception", "remediation": "Add safe-call operator or fallback default"}

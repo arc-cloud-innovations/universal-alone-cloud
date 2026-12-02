@@ -1,1 +1,0 @@
-{"scenario": "User asks to access repository not in installation", "response": "Repository is not authorized. Please authorize it in your GitHub App installation settings."}

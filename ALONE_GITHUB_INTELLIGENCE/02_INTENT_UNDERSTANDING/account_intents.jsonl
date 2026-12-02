@@ -1,2 +1,0 @@
-{"user": "Who am I connected as on GitHub?", "intent": "GET_AUTHENTICATED_USER", "tool": "github_get_authenticated_user"}
-{"user": "Show all my connected accounts", "intent": "LIST_INSTALLATIONS", "tool": "github_list_installations"}
