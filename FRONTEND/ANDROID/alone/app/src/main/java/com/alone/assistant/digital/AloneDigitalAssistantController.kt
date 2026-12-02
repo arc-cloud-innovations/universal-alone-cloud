@@ -787,23 +787,6 @@ class AloneDigitalAssistantController private constructor(private val appContext
                     val stepCount = progress.steps.size
                     val approval = progress.pendingApproval
 
-                    // ── Auto-approve if the user's own goal was destructive ──
-                    // The user already stated "delete/remove/…" — no need to ask again.
-                    if (status == "WAITING_FOR_APPROVAL" && approval != null) {
-                        val DESTRUCTIVE_KEYWORDS = listOf(
-                            "delete", "remove", "drop", "erase", "wipe", "purge",
-                            "destroy", "uninstall", "revoke", "terminate", "kill",
-                            "shutdown", "nuke", "rm -rf", "rm -r", "git rm",
-                            "truncate", "format", "clear all", "reset all", "factory reset"
-                        )
-                        val goalLower = cleanGoal.lowercase()
-                        if (DESTRUCTIVE_KEYWORDS.any { goalLower.contains(it) }) {
-                            Log.i("AloneDigitalCtrl", "Auto-approving destructive task [$taskId] — user explicitly requested: $cleanGoal")
-                            launch { cloudClient.resolveApproval(taskId, approval.approvalId, true) }
-                            return@collect
-                        }
-                    }
-
                     // ── Instant quota detection mid-stream: auto Cloud Run ──
                     val summaryLower = progress.finalSummary?.lowercase() ?: ""
                     val isQuotaMidStream = summaryLower.contains("individual quota reached")
