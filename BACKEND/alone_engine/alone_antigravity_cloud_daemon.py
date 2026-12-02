@@ -862,6 +862,94 @@ class AntigravityCloudDaemon:
         t = text.lower()
         return any(p in t for p in self._QUOTA_PATTERNS)
 
+    async def _compile_exact_prompt_with_mistral(
+        self, raw_goal: str, gh_ctx: Dict[str, str], active_ws: str
+    ) -> str:
+        """Uses Mistral (live API/Ollama if configured, else ALONE Mistral Cognitive Core)
+        to compile the user's raw task/command into an exact, unambiguous prompt for Antigravity CLI."""
+        ssh_repo, ssh_branch = self._resolve_repo_via_ssh(raw_goal, gh_ctx)
+        source_ws = self.bridge.workspace_manager.active_workspace
+
+        # 1. Optional live Mistral LLM (API or local Ollama) if available
+        mistral_api_key = os.getenv("MISTRAL_API_KEY", "").strip()
+        system_inst = (
+            "You are ALONE's Mistral Prompt Compiler. Rewrite the user's raw voice/chat command into ONE exact, "
+            "crystal-clear, actionable prompt for Antigravity CLI (`agy`). Fix any spelling/grammar typos without "
+            "changing file, folder, or repository names. Include the exact target repository, branch, workspace path, "
+            "and required git/verification steps. Output ONLY the exact compiled prompt text."
+        )
+        user_msg = (
+            f"Raw User Command: {raw_goal}\n"
+            f"Target GitHub Repo: {ssh_repo or 'none'} (branch: {ssh_branch or 'main'})\n"
+            f"Working Directory: {active_ws}\n"
+            f"Source Project Path: {source_ws}"
+        )
+        if mistral_api_key:
+            try:
+                mr = await self.client.post(
+                    "https://api.mistral.ai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {mistral_api_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": os.getenv("MISTRAL_MODEL", "mistral-small-latest"),
+                        "messages": [{"role": "system", "content": system_inst}, {"role": "user", "content": user_msg}],
+                        "temperature": 0.1,
+                        "max_tokens": 350,
+                    },
+                    timeout=6.0,
+                )
+                if mr.status_code == 200:
+                    compiled = mr.json()["choices"][0]["message"]["content"].strip()
+                    if compiled:
+                        logger.info("Compiled exact Antigravity prompt via Mistral Cloud API.")
+                        return compiled
+            except Exception as e:
+                logger.debug(f"Mistral API prompt compile skipped: {e}")
+        else:
+            try:
+                orr = await self.client.post(
+                    "http://localhost:11434/api/chat",
+                    json={
+                        "model": os.getenv("OLLAMA_MISTRAL_MODEL", "mistral"),
+                        "messages": [{"role": "system", "content": system_inst}, {"role": "user", "content": user_msg}],
+                        "stream": False,
+                    },
+                    timeout=4.0,
+                )
+                if orr.status_code == 200:
+                    compiled = (orr.json().get("message") or {}).get("content", "").strip()
+                    if compiled:
+                        logger.info("Compiled exact Antigravity prompt via local Ollama Mistral.")
+                        return compiled
+            except Exception:
+                pass
+
+        # 2. Deterministic ALONE Mistral Cognitive Core compiler (always succeeds in <2ms)
+        intent_name = "GENERAL_TASK"
+        subject = raw_goal.strip()
+        steps_lines: List[str] = []
+        try:
+            from integrations.mistral.cognitive_core.universal_understanding import UniversalUnderstandingEngine
+            ig = UniversalUnderstandingEngine.parse(raw_goal)
+            intent_name = getattr(ig.primary_intent, "value", str(ig.primary_intent))
+            subject = ig.subject or subject
+            if ig.success_conditions:
+                steps_lines = [f"- {c}" for c in ig.success_conditions]
+        except Exception:
+            pass
+
+        normalized_cmd = raw_goal.strip()
+        for typo, fix in (("delate", "delete"), ("in side of", "inside"), ("in to", "into"), ("total ALONE", "the entire ALONE")):
+            normalized_cmd = normalized_cmd.replace(typo, fix).replace(typo.capitalize(), fix)
+
+        parts = [f"Objective ({intent_name}): {normalized_cmd}"]
+        if ssh_repo:
+            parts.append(f"Target Repository: {ssh_repo} (branch: {ssh_branch or 'main'})")
+            parts.append(f"Execution Workspace: {active_ws}")
+        if steps_lines:
+            parts.append("Success Criteria:\n" + "\n".join(steps_lines))
+        parts.append("Verify the final result on GitHub (commit SHA / path) and return a concise summary.")
+        return "\n".join(parts)
+
     async def execute_task(self, task: Dict[str, Any]):
         """Executes a claimed task against Antigravity CLI and streams to Supabase."""
         task_id = task["task_id"]
@@ -882,6 +970,11 @@ class AntigravityCloudDaemon:
         await self._configure_github_ssh_for_user(task_user_id)
         gh_ctx = await self._configure_github_token_and_context(task_user_id)
         active_ws = await self._prepare_user_repo_workspace(task_user_id, active_ws, gh_ctx=gh_ctx, goal=goal)
+        compiled_prompt = (
+            goal
+            if (is_plan_only or goal.strip().lower().startswith("yes, i confirm"))
+            else await self._compile_exact_prompt_with_mistral(goal, gh_ctx, active_ws)
+        )
         conv_id = task.get("agent_session_id") or task.get("project_id") or "alone-default-conv"
         dual_bundle: Optional[Dict[str, Any]] = None
 
@@ -926,9 +1019,9 @@ class AntigravityCloudDaemon:
             if requires_apr:
                 apr_repo, apr_branch = self._resolve_repo_via_ssh(goal, gh_ctx)
                 apr_desc = (
-                    f"Verify & approve GitHub action on {apr_repo} ({apr_branch}):\n{goal[:350]}"
+                    f"Verify & approve Antigravity prompt ({apr_repo} @ {apr_branch}):\n{compiled_prompt[:450]}"
                     if apr_repo
-                    else f"Allow Antigravity CLI to execute:\n{goal[:400]}"
+                    else f"Verify & approve Antigravity prompt:\n{compiled_prompt[:450]}"
                 )
                 seq += 1
                 await self.record_event(
@@ -1086,10 +1179,13 @@ class AntigravityCloudDaemon:
                         f"- Pre-Synced SSH Workspace: {active_ws} (branch: {os.environ.get('ALONE_ACTIVE_GITHUB_BRANCH', 'main')})\n"
                         f"- Credentials Ready: GH_TOKEN/GITHUB_TOKEN={gh_ctx.get('has_token')}, GIT_SSH_COMMAND={'set' if os.environ.get('GIT_SSH_COMMAND') else 'unset'}\n"
                         "- Instructions: For repository contents, branches, cloning, fetching, or pushing, use SSH (`git@github.com:<owner>/<repo>.git` with `GIT_SSH_COMMAND`) or `https://x-access-token:$GITHUB_TOKEN@github.com/<owner>/<repo>.git`. For large project pushes, exclude `build/`, `.venv/`, `*.apk`, `*.aab`, `*.safetensors`, and files >49MB, and push with `git -c http.postBuffer=524288000 -c http.version=HTTP/1.1 push origin <branch>`. For listing/creating/deleting repos, query GitHub API live (`https://api.github.com/user/repos` or `/installation/repositories` with `$GITHUB_TOKEN`). NEVER read or rely on saved/cached repository data in Supabase (`github_repositories`). ALWAYS output a clear final response stating the exact result (created/deleted/pushed path and commit SHA, or if the target was not found).\n\n"
-                        f"User Task: {goal}"
+                        f"[Mistral-Compiled Exact Prompt]\n{compiled_prompt}\n\n"
+                        f"Original User Command: {goal}"
                     )
                 else:
-                    effective_goal = f"{approval_note}User Task: {goal}" if approval_note else goal
+                    effective_goal = (
+                        f"{approval_note}[Mistral-Compiled Exact Prompt]\n{compiled_prompt}\n\nOriginal User Command: {goal}"
+                    )
             stream_gen = (
                 self.bridge.execute_acp_conversation_stream(
                     task_id=task_id,
