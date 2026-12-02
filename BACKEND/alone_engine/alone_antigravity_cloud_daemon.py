@@ -928,7 +928,6 @@ class AntigravityCloudDaemon:
             except Exception:
                 pass
             self.bridge.acp_client.workspace_path = active_ws
-            self.bridge.workspace_manager.active_workspace = active_ws
         compiled_prompt = (
             goal
             if (is_plan_only or goal.strip().lower().startswith("yes, i confirm"))
