@@ -1,1 +1,0 @@
-class OptimizerConfig: pass

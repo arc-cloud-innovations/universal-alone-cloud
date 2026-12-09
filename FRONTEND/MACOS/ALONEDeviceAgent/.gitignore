@@ -1,8 +1,0 @@
-.build/
-.swiftpm/
-DerivedData/
-*.xcodeproj
-*.xcworkspace
-*.app/
-/ALONEDeviceAgent
-.DS_Store

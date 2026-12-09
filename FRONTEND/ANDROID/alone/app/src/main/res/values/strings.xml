@@ -1,8 +1,0 @@
-<resources>
-    <string name="app_name">ALONE</string>
-    <string name="wake_word_phrase">Hey ALONE</string>
-    <string name="service_notification_title">ALONE Assistant Active</string>
-    <string name="service_notification_desc">Listening locally for \"Hey ALONE\"</string>
-    <string name="accessibility_service_desc">ALONE Assistant accessibility service provides safe, verified application launch, navigation, and system status assistance.</string>
-    <string name="default_notification_channel_id">alone_cloud_notifications</string>
-</resources>
